@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AREAS,
   ITEMS,
@@ -53,7 +53,7 @@ function statusLabel(status: Status): string {
 }
 
 export default function Home() {
-  const [desk] = useState<RationDesk>(() =>
+  const [desk, setDesk] = useState<RationDesk>(() =>
     createRationDesk(readSavedDesk()),
   );
   const [families, setFamilies] = useState<Family[]>(() => {
@@ -88,6 +88,85 @@ export default function Home() {
     useState<MonthlyReport | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadDesk() {
+      try {
+        const response = await fetch("/api/ration-desk", {
+          cache: "no-store",
+        });
+        const result = await response.json();
+        if (!active) {
+          return;
+        }
+        if (!result.ok) {
+          setMessage(result.error);
+          setMessageType("error");
+          return;
+        }
+
+        const saved = readSavedDesk();
+        const data = result.data as {
+          families?: Family[];
+          stock?: Record<Item, number>;
+          distributions?: unknown[];
+        };
+        const databaseIsEmpty =
+          (!data.families || data.families.length === 0) &&
+          (!data.distributions || data.distributions.length === 0);
+
+        if (saved && databaseIsEmpty) {
+          const migrationResponse = await fetch("/api/ration-desk", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "import", data: saved }),
+          });
+          const migrationResult = await migrationResponse.json();
+          if (migrationResult.ok) {
+            window.localStorage.removeItem(STORAGE_KEY);
+            setDesk(createRationDesk(migrationResult.data));
+            setFamilies(
+              (migrationResult.data as { families?: Family[] }).families ?? [],
+            );
+            setStock(
+              (migrationResult.data as { stock?: Record<Item, number> }).stock ??
+                { flour: 0, rice: 0, sugar: 0, oil: 0, daal: 0 },
+            );
+            return;
+          }
+        }
+
+        setDesk(createRationDesk(result.data));
+        setFamilies(data.families ?? []);
+        setStock(
+          data.stock ??
+            { flour: 0, rice: 0, sugar: 0, oil: 0, daal: 0 },
+        );
+      } catch (error) {
+        if (active) {
+          setMessage(
+            error instanceof Error
+              ? error.message
+              : "Could not connect to the database.",
+          );
+          setMessageType("error");
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadDesk();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function refreshStock(currentDesk: RationDesk) {
     setStock(currentDesk.getStock());
@@ -95,6 +174,7 @@ export default function Home() {
 
   function handleAddStock(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
 
     if (stockItem === "") {
       setMessage("Select a stock item.");
@@ -103,19 +183,42 @@ export default function Home() {
     }
 
     const quantity = Number(stockQuantity);
-    const result = desk.addStock(stockItem, quantity);
-    if (!result.ok) {
-      setMessage(result.error);
-      setMessageType("error");
-      return;
-    }
+    setBusy(true);
+    void (async () => {
+      try {
+        const response = await fetch("/api/ration-desk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "stock",
+            item: stockItem,
+            quantity,
+          }),
+        });
+        const result = await response.json();
+        if (!result.ok) {
+          setMessage(result.error);
+          setMessageType("error");
+          return;
+        }
 
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
-    refreshStock(desk);
-    setMessage(`${stockItem} stock updated successfully.`);
-    setMessageType("success");
-    setStockItem("");
-    setStockQuantity("");
+        setDesk(createRationDesk(result.data));
+        refreshStock(createRationDesk(result.data));
+        setMessage(`${stockItem} stock updated successfully.`);
+        setMessageType("success");
+        setStockItem("");
+        setStockQuantity("");
+      } catch (error) {
+        setMessage(
+          error instanceof Error
+            ? error.message
+            : "Could not update stock.",
+        );
+        setMessageType("error");
+      } finally {
+        setBusy(false);
+      }
+    })();
   }
 
   function refreshFamilies(currentDesk: RationDesk) {
@@ -132,6 +235,7 @@ export default function Home() {
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
 
     const membersNumber = Number(members);
     const incomeNumber = Number(income);
@@ -144,44 +248,87 @@ export default function Home() {
       income: incomeNumber,
     };
 
-    const result = desk.registerFamily(input);
-    if (!result.ok) {
-      setMessage(result.error);
-      setMessageType("error");
-      return;
-    }
+    setBusy(true);
+    void (async () => {
+      try {
+        const response = await fetch("/api/ration-desk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "family", input }),
+        });
+        const result = await response.json();
+        if (!result.ok) {
+          setMessage(result.error);
+          setMessageType("error");
+          return;
+        }
 
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
-    refreshFamilies(desk);
-    setMessage(`Family registered successfully. Status: ${statusLabel(result.status)}.`);
-    setMessageType("success");
-    setName("");
-    setCnic("");
-    setPhone("");
-    setArea("");
-    setMembers("");
-    setIncome("");
+        setDesk(createRationDesk(result.data));
+        refreshFamilies(createRationDesk(result.data));
+        setMessage(`Family registered successfully. Status: ${statusLabel(result.status)}.`);
+        setMessageType("success");
+        setName("");
+        setCnic("");
+        setPhone("");
+        setArea("");
+        setMembers("");
+        setIncome("");
+      } catch (error) {
+        setMessage(
+          error instanceof Error
+            ? error.message
+            : "Could not register the family.",
+        );
+        setMessageType("error");
+      } finally {
+        setBusy(false);
+      }
+    })();
   }
 
   function handleDistribute(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
 
-    const result = desk.distribute(distributionCnic, distributionDate);
-    if (!result.ok) {
-      setMessage(result.error);
-      setMessageType("error");
-      return;
-    }
+    setBusy(true);
+    void (async () => {
+      try {
+        const response = await fetch("/api/ration-desk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "distribute",
+            cnic: distributionCnic,
+            date: distributionDate,
+          }),
+        });
+        const result = await response.json();
+        if (!result.ok) {
+          setMessage(result.error);
+          setMessageType("error");
+          return;
+        }
 
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
-    refreshStock(desk);
-    refreshFamilies(desk);
-    setMessage(
-      `Distribution successful. Slip: ${result.slip}. CNIC: ${maskCnic(distributionCnic)}.`,
-    );
-    setMessageType("success");
-    setDistributionCnic("");
-    setDistributionDate("");
+        setDesk(createRationDesk(result.data));
+        refreshStock(createRationDesk(result.data));
+        refreshFamilies(createRationDesk(result.data));
+        setMessage(
+          `Distribution successful. Slip: ${result.slip}. CNIC: ${maskCnic(distributionCnic)}.`,
+        );
+        setMessageType("success");
+        setDistributionCnic("");
+        setDistributionDate("");
+      } catch (error) {
+        setMessage(
+          error instanceof Error
+            ? error.message
+            : "Could not complete distribution.",
+        );
+        setMessageType("error");
+      } finally {
+        setBusy(false);
+      }
+    })();
   }
 
   function handleGenerateReport(event: React.FormEvent<HTMLFormElement>) {
@@ -195,9 +342,31 @@ export default function Home() {
 
     setReportError("");
     setReportLoading(true);
-    const report = desk.getMonthlyReport(reportMonth);
-    setMonthlyReport(report);
-    setReportLoading(false);
+    void (async () => {
+      try {
+        const response = await fetch("/api/ration-desk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "report", month: reportMonth }),
+        });
+        const result = await response.json();
+        if (!result.ok) {
+          setMonthlyReport(null);
+          setReportError(result.error);
+          return;
+        }
+        setMonthlyReport(result.report);
+      } catch (error) {
+        setMonthlyReport(null);
+        setReportError(
+          error instanceof Error
+            ? error.message
+            : "Could not generate the report.",
+        );
+      } finally {
+        setReportLoading(false);
+      }
+    })();
   }
 
   function handleDownloadReport() {
@@ -245,10 +414,68 @@ export default function Home() {
   }
 
   return (
-    <main>
-      <h1>Ration Desk</h1>
-      <section aria-labelledby="families-heading">
-        <h2 id="families-heading">Families</h2>
+    <main id="main" className="app">
+      <a className="skip-link" href="#main">
+        Skip to main content
+      </a>
+
+      <header className="app-header">
+        <div className="app-brand">
+          <span className="app-mark" aria-hidden="true">
+            RD
+          </span>
+          <div>
+            <h1>Ration Desk</h1>
+            <p className="app-tagline">
+              Karachi welfare desk — register families, track stock, distribute
+              monthly ration.
+            </p>
+          </div>
+        </div>
+      </header>
+
+      <nav className="section-nav" aria-label="Page sections">
+        <a href="#families">Families</a>
+        <a href="#stock">Stock</a>
+        <a href="#distribution">Distribution</a>
+        <a href="#report">Monthly report</a>
+        <a href="#registered">Registered ({families.length})</a>
+      </nav>
+
+      {loading && (
+        <div className="alert info" role="status" aria-live="polite">
+          <span className="spinner spinner-small" aria-hidden="true" />
+          <span>Loading desk data…</span>
+        </div>
+      )}
+
+      {message && (
+        <div className={`alert ${messageType}`}>
+          <span role="status" aria-live="polite">
+            {message}
+          </span>
+          <button
+            type="button"
+            className="alert-dismiss"
+            onClick={() => setMessage("")}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <section
+        id="families"
+        className="card"
+        aria-labelledby="families-heading"
+      >
+        <div className="card-head">
+          <h2 id="families-heading">Register a family</h2>
+          <p className="card-desc">
+            Add a household once. Duplicate CNICs are refused and nothing is
+            saved when validation fails.
+          </p>
+        </div>
 
         <form onSubmit={handleSubmit} noValidate>
           <div className="form-grid">
@@ -258,6 +485,7 @@ export default function Home() {
                 type="text"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
+                placeholder="e.g. Fatima Begum"
                 required
               />
             </label>
@@ -271,6 +499,7 @@ export default function Home() {
                 placeholder="42101-*******-1"
                 required
               />
+              <span className="hint">Format: 42101-1234567-1</span>
             </label>
 
             <label>
@@ -282,6 +511,7 @@ export default function Home() {
                 placeholder="03001234567"
                 required
               />
+              <span className="hint">11 digits starting with 03</span>
             </label>
 
             <label>
@@ -326,22 +556,27 @@ export default function Home() {
             </label>
           </div>
 
-          <button type="submit">Register family</button>
+          <div className="form-actions">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy}
+            >
+              {busy ? "Registering…" : "Register family"}
+            </button>
+          </div>
         </form>
-
-        {message && (
-          <p
-            className={messageType === "error" ? "message error" : "message success"}
-            role="status"
-            aria-live="polite"
-          >
-            {message}
-          </p>
-        )}
       </section>
 
-      <section aria-labelledby="stock-heading">
-        <h2 id="stock-heading">Stock</h2>
+      <section id="stock" className="card" aria-labelledby="stock-heading">
+        <div className="card-head">
+          <h2 id="stock-heading">Stock</h2>
+          <p className="card-desc">
+            Record supplies as they arrive. Quantities are whole numbers and
+            can never fall below zero.
+          </p>
+        </div>
+
         <form onSubmit={handleAddStock} noValidate>
           <div className="form-grid">
             <label>
@@ -370,27 +605,50 @@ export default function Home() {
                 step="1"
                 value={stockQuantity}
                 onChange={(event) => setStockQuantity(event.target.value)}
+                placeholder="Whole number above 0"
                 required
               />
             </label>
           </div>
-          <button type="submit">Add stock</button>
+
+          <div className="form-actions">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy}
+            >
+              {busy ? "Adding stock…" : "Add stock"}
+            </button>
+          </div>
         </form>
 
-        <ul className="stock-list" aria-label="Current stock">
+        <h3 className="subhead">Current stock</h3>
+        <ul className="stock-grid" aria-label="Current stock">
           {ITEMS.map((item) => (
-            <li key={item}>
-              <strong>{item}</strong>
-              <span>
-                {stock[item]} {STOCK_UNITS[item]}
+            <li key={item} className="stock-card">
+              <span className="stock-name">{item}</span>
+              <span className="stock-quantity">
+                {stock[item]}
+                <span className="stock-unit">{STOCK_UNITS[item]}</span>
               </span>
             </li>
           ))}
         </ul>
       </section>
 
-      <section aria-labelledby="distribution-heading">
-        <h2 id="distribution-heading">Distribution Day</h2>
+      <section
+        id="distribution"
+        className="card"
+        aria-labelledby="distribution-heading"
+      >
+        <div className="card-head">
+          <h2 id="distribution-heading">Distribution day</h2>
+          <p className="card-desc">
+            One package per family per month. The family must be eligible and
+            stock must cover the full package, or nothing is saved.
+          </p>
+        </div>
+
         <form onSubmit={handleDistribute} noValidate>
           <div className="form-grid">
             <label>
@@ -404,6 +662,7 @@ export default function Home() {
                 placeholder="42101-*******-1"
                 required
               />
+              <span className="hint">Must already be registered</span>
             </label>
 
             <label>
@@ -418,12 +677,28 @@ export default function Home() {
               />
             </label>
           </div>
-          <button type="submit">Give ration</button>
+
+          <div className="form-actions">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy}
+            >
+              {busy ? "Giving ration…" : "Give ration"}
+            </button>
+          </div>
         </form>
       </section>
 
-      <section aria-labelledby="report-heading">
-        <h2 id="report-heading">Monthly Reports</h2>
+      <section id="report" className="card" aria-labelledby="report-heading">
+        <div className="card-head">
+          <h2 id="report-heading">Monthly report</h2>
+          <p className="card-desc">
+            Families served, stock used, and eligible families still waiting
+            this month.
+          </p>
+        </div>
+
         <form onSubmit={handleGenerateReport} noValidate>
           <div className="form-grid">
             <label>
@@ -436,25 +711,47 @@ export default function Home() {
               />
             </label>
           </div>
-          <button type="submit">Generate report</button>
+
+          <div className="form-actions">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={reportLoading}
+            >
+              {reportLoading ? "Generating…" : "Generate report"}
+            </button>
+          </div>
         </form>
 
         {reportError && (
-          <p className="message error" role="status" aria-live="polite">
+          <p className="alert error" role="status" aria-live="polite">
             {reportError}
           </p>
         )}
 
         {reportLoading && (
-          <p role="status" aria-live="polite">
-            Loading report...
+          <p className="loading-line" role="status" aria-live="polite">
+            <span className="spinner spinner-small" aria-hidden="true" />
+            Loading report…
           </p>
         )}
 
         {monthlyReport && (
           <div className="report-output" aria-live="polite">
-            <h3>Families served</h3>
-            <p>{monthlyReport.familiesServed}</p>
+            <div className="stat-grid">
+              <div className="stat">
+                <span className="stat-value">
+                  {monthlyReport.familiesServed}
+                </span>
+                <span className="stat-label">Families served</span>
+              </div>
+              <div className="stat">
+                <span className="stat-value">
+                  {monthlyReport.notServed.length}
+                </span>
+                <span className="stat-label">Eligible not served</span>
+              </div>
+            </div>
 
             <h3>Families by area</h3>
             <ul className="report-list">
@@ -480,38 +777,86 @@ export default function Home() {
 
             <h3>Eligible families not served</h3>
             {monthlyReport.notServed.length > 0 ? (
-              <ul>
+              <ul className="cnic-chips">
                 {monthlyReport.notServed.map((cnic) => (
-                  <li key={cnic}>{cnic}</li>
+                  <li key={cnic} className="chip">
+                    {cnic}
+                  </li>
                 ))}
               </ul>
             ) : (
-              <p>No eligible families are missing this month's distribution.</p>
+              <p className="empty-note">
+                No eligible families are missing this month&apos;s
+                distribution.
+              </p>
             )}
 
-            <button type="button" onClick={handleDownloadReport}>
-              Download CSV
-            </button>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleDownloadReport}
+              >
+                Download CSV
+              </button>
+            </div>
           </div>
         )}
       </section>
 
-      {families.length > 0 && (
-        <section aria-labelledby="registered-heading">
+      <section
+        id="registered"
+        className="card"
+        aria-labelledby="registered-heading"
+      >
+        <div className="card-head">
           <h2 id="registered-heading">Registered families</h2>
-          <ul className="family-list">
-            {families.map((family) => (
-              <li key={family.cnic}>
-                <strong>{family.name}</strong>
-                <span>CNIC: {maskCnic(family.cnic)}</span>
-                <span>Area: {family.area}</span>
-                <span>Members: {family.members}</span>
-                <span>Status: {statusLabel(family.status)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+          <p className="card-desc">
+            {families.length === 0
+              ? "No families on record yet."
+              : `${families.length} ${families.length === 1 ? "family" : "families"} on record. CNICs are always masked.`}
+          </p>
+        </div>
+
+        {families.length === 0 ? (
+          <p className="empty-note">
+            No families registered yet. Use the form above to add the first
+            family.
+          </p>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <caption className="sr-only">Registered families</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Head of family</th>
+                  <th scope="col">CNIC</th>
+                  <th scope="col">Area</th>
+                  <th scope="col">Members</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {families.map((family) => (
+                  <tr key={family.cnic}>
+                    <td data-label="Head of family">{family.name}</td>
+                    <td data-label="CNIC">
+                      <span className="mono">{maskCnic(family.cnic)}</span>
+                    </td>
+                    <td data-label="Area">{family.area}</td>
+                    <td data-label="Members">{family.members}</td>
+                    <td data-label="Status">
+                      <span className={`badge badge-${family.status}`}>
+                        {statusLabel(family.status)}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </main>
   );
 }
