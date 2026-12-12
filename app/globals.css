@@ -458,6 +458,20 @@ select[aria-invalid="true"] {
   font-variant-numeric: tabular-nums;
 }
 
+.table-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+}
+
+.table .btn {
+  margin-top: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+}
+
 /* ---------- Stock grid ---------- */
 .stock-grid {
   list-style: none;

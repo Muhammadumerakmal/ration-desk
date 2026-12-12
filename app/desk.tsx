@@ -10,6 +10,7 @@ import {
   type FamilyInput,
   type Item,
   type MonthlyReport,
+  type Status,
 } from "../lib/ration-desk";
 import { authClient } from "../lib/auth/client";
 import type { Role } from "../lib/auth/roles";
@@ -63,6 +64,16 @@ function readSavedDesk(): DeskData | undefined {
   }
 }
 
+function statusLabel(status: Status): string {
+  if (status === "eligible") {
+    return "Eligible";
+  }
+  if (status === "review") {
+    return "Supervisor review";
+  }
+  return "Not eligible";
+}
+
 type DeskProps = {
   user: { name: string; email: string };
   role: Role;
@@ -71,15 +82,12 @@ type DeskProps = {
 export default function Desk({ user, role }: DeskProps) {
   const [families, setFamilies] = useState<Family[]>([]);
   const [stock, setStock] = useState<Record<Item, number>>({ ...EMPTY_STOCK });
-
-  const [deskMessage, setDeskMessage] = useState<SectionMessage>(null);
-  const [familiesMessage, setFamiliesMessage] =
-    useState<SectionMessage>(null);
+  const [notice, setNotice] = useState<SectionMessage>(null);
+  const [familiesMessage, setFamiliesMessage] = useState<SectionMessage>(null);
   const [stockMessage, setStockMessage] = useState<SectionMessage>(null);
   const [distributionMessage, setDistributionMessage] =
     useState<SectionMessage>(null);
   const [invalidFields, setInvalidFields] = useState<Set<string>>(new Set());
-
   const [name, setName] = useState("");
   const [cnic, setCnic] = useState("");
   const [phone, setPhone] = useState("");
@@ -111,7 +119,7 @@ export default function Desk({ user, role }: DeskProps) {
           return;
         }
         if (!result.ok) {
-          setDeskMessage({ text: result.error, kind: "error" });
+          setNotice({ text: result.error, kind: "error" });
           return;
         }
 
@@ -138,8 +146,8 @@ export default function Desk({ user, role }: DeskProps) {
               (migrationResult.data as { families?: Family[] }).families ?? [],
             );
             setStock(
-              (migrationResult.data as { stock?: Record<Item, number> }).stock ??
-                { ...EMPTY_STOCK },
+              (migrationResult.data as { stock?: Record<Item, number> })
+                .stock ?? { ...EMPTY_STOCK },
             );
             return;
           }
@@ -149,7 +157,7 @@ export default function Desk({ user, role }: DeskProps) {
         setStock(data.stock ?? { ...EMPTY_STOCK });
       } catch (error) {
         if (active) {
-          setDeskMessage({
+          setNotice({
             text:
               error instanceof Error
                 ? error.message
@@ -187,7 +195,7 @@ export default function Desk({ user, role }: DeskProps) {
       window.location.href = "/auth/sign-in";
     } catch {
       setBusy(false);
-      setDeskMessage({ text: "Could not sign out. Try again.", kind: "error" });
+      setNotice({ text: "Could not sign out. Try again.", kind: "error" });
     }
   }
 
@@ -195,11 +203,20 @@ export default function Desk({ user, role }: DeskProps) {
     event.preventDefault();
     if (busy) return;
 
-    if (stockItem === "") {
-      setStockMessage({ text: "Select a stock item.", kind: "error" });
+    const emptyFields = new Set<string>();
+    if (stockItem === "") emptyFields.add("stock-item");
+    if (stockQuantity.trim() === "") emptyFields.add("stock-quantity");
+
+    if (emptyFields.size > 0) {
+      setInvalidFields(emptyFields);
+      setStockMessage({
+        text: "Select a stock item and enter a quantity.",
+        kind: "error",
+      });
       return;
     }
 
+    setInvalidFields(new Set());
     const quantity = Number(stockQuantity);
     setBusy(true);
     void (async () => {
@@ -286,13 +303,7 @@ export default function Desk({ user, role }: DeskProps) {
 
         applyData(result.data);
         setFamiliesMessage({
-          text: `Family registered successfully. Status: ${
-            result.status === "eligible"
-              ? "Eligible"
-              : result.status === "review"
-                ? "Supervisor review"
-                : "Not eligible"
-          }.`,
+          text: `Family registered successfully. Status: ${statusLabel(result.status)}.`,
           kind: "success",
         });
         setName("");
@@ -319,6 +330,20 @@ export default function Desk({ user, role }: DeskProps) {
     event.preventDefault();
     if (busy) return;
 
+    const emptyFields = new Set<string>();
+    if (distributionCnic.trim() === "") emptyFields.add("distribution-cnic");
+    if (distributionDate.trim() === "") emptyFields.add("distribution-date");
+
+    if (emptyFields.size > 0) {
+      setInvalidFields(emptyFields);
+      setDistributionMessage({
+        text: "Enter the CNIC and choose a distribution date.",
+        kind: "error",
+      });
+      return;
+    }
+
+    setInvalidFields(new Set());
     setBusy(true);
     void (async () => {
       try {
@@ -439,19 +464,19 @@ export default function Desk({ user, role }: DeskProps) {
     const rows = [
       ["Section", "Area or item", "Value"],
       ["Families served", "", String(monthlyReport.familiesServed)],
-      ...AREAS.map((item) => [
+      ...AREAS.map((areaName) => [
         "Area",
-        item,
-        String(monthlyReport.byArea[item]),
+        areaName,
+        String(monthlyReport.byArea[areaName]),
       ]),
       ...ITEMS.map((item) => [
         "Stock used",
         item,
         String(monthlyReport.stockUsed[item]),
       ]),
-      ...monthlyReport.notServed.map((cnic) => [
+      ...monthlyReport.notServed.map((maskedCnic) => [
         "Eligible not served",
-        cnic,
+        maskedCnic,
         "1",
       ]),
     ];
@@ -475,11 +500,23 @@ export default function Desk({ user, role }: DeskProps) {
     URL.revokeObjectURL(url);
   }
 
-  const fieldError = (field: FamilyFieldName): string | undefined =>
+  const familyError = (field: FamilyFieldName): string | undefined =>
     invalidFields.has(field) ? "This field is required." : undefined;
 
-  const invalidAttr = (field: FamilyFieldName): "true" | undefined =>
+  const familyInvalid = (field: FamilyFieldName): "true" | undefined =>
     invalidFields.has(field) ? "true" : undefined;
+
+  const describedBy = (
+    id: string,
+    hasHint: boolean,
+    hasError: boolean,
+  ): string | undefined => {
+    const parts = [
+      hasHint ? `${id}-hint` : "",
+      hasError ? `${id}-error` : "",
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(" ") : undefined;
+  };
 
   return (
     <>
@@ -496,22 +533,21 @@ export default function Desk({ user, role }: DeskProps) {
             Signed in as <strong>{user.name}</strong> (
             {role === "supervisor" ? "Supervisor" : "Volunteer"})
           </p>
-          <button
+          <Button
             type="button"
-            onClick={() => void handleSignOut()}
+            variant="secondary"
             disabled={busy}
+            onClick={() => void handleSignOut()}
           >
             Sign out
-          </button>
+          </Button>
         </div>
 
-        {deskMessage && (
-          <MessageBanner text={deskMessage.text} kind={deskMessage.kind} />
-        )}
+        {notice && <MessageBanner text={notice.text} kind={notice.kind} />}
 
         {loading && (
-          <p className="card__subtitle" role="status">
-            Loading desk data…
+          <p role="status" aria-live="polite" className="card__subtitle">
+            Loading desk data...
           </p>
         )}
 
@@ -525,17 +561,19 @@ export default function Desk({ user, role }: DeskProps) {
               <FormField
                 id="family-name"
                 label="Head of family"
-                error={fieldError("name")}
+                error={familyError("name")}
               >
                 <input
                   id="family-name"
                   type="text"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  aria-invalid={invalidAttr("name")}
-                  aria-describedby={
-                    fieldError("name") ? "family-name-error" : undefined
-                  }
+                  aria-invalid={familyInvalid("name")}
+                  aria-describedby={describedBy(
+                    "family-name",
+                    false,
+                    Boolean(familyError("name")),
+                  )}
                   required
                 />
               </FormField>
@@ -544,7 +582,7 @@ export default function Desk({ user, role }: DeskProps) {
                 id="family-cnic"
                 label="CNIC"
                 hint="Format: 42101-1234567-1"
-                error={fieldError("cnic")}
+                error={familyError("cnic")}
               >
                 <input
                   id="family-cnic"
@@ -552,12 +590,12 @@ export default function Desk({ user, role }: DeskProps) {
                   value={cnic}
                   onChange={(event) => setCnic(event.target.value)}
                   placeholder="42101-*******-1"
-                  aria-invalid={invalidAttr("cnic")}
-                  aria-describedby={
-                    fieldError("cnic")
-                      ? "family-cnic-hint family-cnic-error"
-                      : "family-cnic-hint"
-                  }
+                  aria-invalid={familyInvalid("cnic")}
+                  aria-describedby={describedBy(
+                    "family-cnic",
+                    true,
+                    Boolean(familyError("cnic")),
+                  )}
                   required
                 />
               </FormField>
@@ -565,7 +603,7 @@ export default function Desk({ user, role }: DeskProps) {
               <FormField
                 id="family-phone"
                 label="Phone"
-                error={fieldError("phone")}
+                error={familyError("phone")}
               >
                 <input
                   id="family-phone"
@@ -573,10 +611,12 @@ export default function Desk({ user, role }: DeskProps) {
                   value={phone}
                   onChange={(event) => setPhone(event.target.value)}
                   placeholder="03001234567"
-                  aria-invalid={invalidAttr("phone")}
-                  aria-describedby={
-                    fieldError("phone") ? "family-phone-error" : undefined
-                  }
+                  aria-invalid={familyInvalid("phone")}
+                  aria-describedby={describedBy(
+                    "family-phone",
+                    false,
+                    Boolean(familyError("phone")),
+                  )}
                   required
                 />
               </FormField>
@@ -584,16 +624,18 @@ export default function Desk({ user, role }: DeskProps) {
               <FormField
                 id="family-area"
                 label="Area"
-                error={fieldError("area")}
+                error={familyError("area")}
               >
                 <select
                   id="family-area"
                   value={area}
                   onChange={(event) => setArea(event.target.value)}
-                  aria-invalid={invalidAttr("area")}
-                  aria-describedby={
-                    fieldError("area") ? "family-area-error" : undefined
-                  }
+                  aria-invalid={familyInvalid("area")}
+                  aria-describedby={describedBy(
+                    "family-area",
+                    false,
+                    Boolean(familyError("area")),
+                  )}
                   required
                 >
                   <option value="">Select an area</option>
@@ -609,7 +651,7 @@ export default function Desk({ user, role }: DeskProps) {
                 id="family-members"
                 label="Family members"
                 hint="1 to 20"
-                error={fieldError("members")}
+                error={familyError("members")}
               >
                 <input
                   id="family-members"
@@ -619,12 +661,12 @@ export default function Desk({ user, role }: DeskProps) {
                   step="1"
                   value={members}
                   onChange={(event) => setMembers(event.target.value)}
-                  aria-invalid={invalidAttr("members")}
-                  aria-describedby={
-                    fieldError("members")
-                      ? "family-members-hint family-members-error"
-                      : "family-members-hint"
-                  }
+                  aria-invalid={familyInvalid("members")}
+                  aria-describedby={describedBy(
+                    "family-members",
+                    true,
+                    Boolean(familyError("members")),
+                  )}
                   required
                 />
               </FormField>
@@ -632,7 +674,7 @@ export default function Desk({ user, role }: DeskProps) {
               <FormField
                 id="family-income"
                 label="Monthly household income (Rs)"
-                error={fieldError("income")}
+                error={familyError("income")}
               >
                 <input
                   id="family-income"
@@ -641,10 +683,12 @@ export default function Desk({ user, role }: DeskProps) {
                   step="1"
                   value={income}
                   onChange={(event) => setIncome(event.target.value)}
-                  aria-invalid={invalidAttr("income")}
-                  aria-describedby={
-                    fieldError("income") ? "family-income-error" : undefined
-                  }
+                  aria-invalid={familyInvalid("income")}
+                  aria-describedby={describedBy(
+                    "family-income",
+                    false,
+                    Boolean(familyError("income")),
+                  )}
                   required
                 />
               </FormField>
@@ -665,23 +709,8 @@ export default function Desk({ user, role }: DeskProps) {
           {families.length > 0 ? (
             <FamilyTable
               families={families}
-              renderActions={
-                role === "supervisor"
-                  ? (family) =>
-                      family.status === "review" ? (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={busy}
-                          onClick={() => handleApprove(family.cnic)}
-                        >
-                          Approve
-                        </Button>
-                      ) : (
-                        <span className="field__hint">—</span>
-                      )
-                  : undefined
-              }
+              busy={busy}
+              onApprove={role === "supervisor" ? handleApprove : undefined}
             />
           ) : (
             <EmptyState
@@ -698,13 +727,29 @@ export default function Desk({ user, role }: DeskProps) {
         >
           <form onSubmit={handleAddStock} noValidate>
             <div className="form-grid">
-              <FormField id="stock-item" label="Stock item">
+              <FormField
+                id="stock-item"
+                label="Stock item"
+                error={
+                  invalidFields.has("stock-item")
+                    ? "Select a stock item."
+                    : undefined
+                }
+              >
                 <select
                   id="stock-item"
                   value={stockItem}
                   onChange={(event) =>
                     setStockItem(event.target.value as Item | "")
                   }
+                  aria-invalid={
+                    invalidFields.has("stock-item") ? "true" : undefined
+                  }
+                  aria-describedby={describedBy(
+                    "stock-item",
+                    false,
+                    invalidFields.has("stock-item"),
+                  )}
                   required
                 >
                   <option value="">Select an item</option>
@@ -716,7 +761,15 @@ export default function Desk({ user, role }: DeskProps) {
                 </select>
               </FormField>
 
-              <FormField id="stock-quantity" label="Quantity">
+              <FormField
+                id="stock-quantity"
+                label="Quantity"
+                error={
+                  invalidFields.has("stock-quantity")
+                    ? "Enter a quantity."
+                    : undefined
+                }
+              >
                 <input
                   id="stock-quantity"
                   type="number"
@@ -724,6 +777,14 @@ export default function Desk({ user, role }: DeskProps) {
                   step="1"
                   value={stockQuantity}
                   onChange={(event) => setStockQuantity(event.target.value)}
+                  aria-invalid={
+                    invalidFields.has("stock-quantity") ? "true" : undefined
+                  }
+                  aria-describedby={describedBy(
+                    "stock-quantity",
+                    false,
+                    invalidFields.has("stock-quantity"),
+                  )}
                   required
                 />
               </FormField>
@@ -734,10 +795,7 @@ export default function Desk({ user, role }: DeskProps) {
           </form>
 
           {stockMessage && (
-            <MessageBanner
-              text={stockMessage.text}
-              kind={stockMessage.kind}
-            />
+            <MessageBanner text={stockMessage.text} kind={stockMessage.kind} />
           )}
 
           <StockGrid stock={stock} />
@@ -754,6 +812,11 @@ export default function Desk({ user, role }: DeskProps) {
                 id="distribution-cnic"
                 label="CNIC"
                 hint="Format: 42101-1234567-1"
+                error={
+                  invalidFields.has("distribution-cnic")
+                    ? "Enter the family CNIC."
+                    : undefined
+                }
               >
                 <input
                   id="distribution-cnic"
@@ -761,17 +824,40 @@ export default function Desk({ user, role }: DeskProps) {
                   value={distributionCnic}
                   onChange={(event) => setDistributionCnic(event.target.value)}
                   placeholder="42101-*******-1"
-                  aria-describedby="distribution-cnic-hint"
+                  aria-invalid={
+                    invalidFields.has("distribution-cnic") ? "true" : undefined
+                  }
+                  aria-describedby={describedBy(
+                    "distribution-cnic",
+                    true,
+                    invalidFields.has("distribution-cnic"),
+                  )}
                   required
                 />
               </FormField>
 
-              <FormField id="distribution-date" label="Distribution date">
+              <FormField
+                id="distribution-date"
+                label="Distribution date"
+                error={
+                  invalidFields.has("distribution-date")
+                    ? "Choose a distribution date."
+                    : undefined
+                }
+              >
                 <input
                   id="distribution-date"
                   type="date"
                   value={distributionDate}
                   onChange={(event) => setDistributionDate(event.target.value)}
+                  aria-invalid={
+                    invalidFields.has("distribution-date") ? "true" : undefined
+                  }
+                  aria-describedby={describedBy(
+                    "distribution-date",
+                    false,
+                    invalidFields.has("distribution-date"),
+                  )}
                   required
                 />
               </FormField>
@@ -813,6 +899,12 @@ export default function Desk({ user, role }: DeskProps) {
 
           {reportError && <MessageBanner text={reportError} kind="error" />}
 
+          {reportLoading && (
+            <p role="status" aria-live="polite" className="card__subtitle">
+              Loading report...
+            </p>
+          )}
+
           {monthlyReport && (
             <ReportPanel
               report={monthlyReport}
@@ -822,7 +914,8 @@ export default function Desk({ user, role }: DeskProps) {
         </SectionCard>
       </main>
       <footer className="site-footer">
-        Ration Desk — test data only. No real personal records are stored.
+        Ration Desk &mdash; test data only. No real personal records are
+        stored.
       </footer>
     </>
   );

@@ -1,16 +1,19 @@
 import { maskCnic, type Family } from "../lib/ration-desk";
 import StatusBadge from "./StatusBadge";
+import Button from "./Button";
 
 type FamilyTableProps = {
   families: Family[];
-  renderActions?: (family: Family) => React.ReactNode;
+  busy?: boolean;
+  onApprove?: (cnic: string) => void;
 };
 
 export default function FamilyTable({
   families,
-  renderActions,
+  busy = false,
+  onApprove,
 }: FamilyTableProps) {
-  const showApprovedBy = families.some((family) => family.approvedBy);
+  const showActions = typeof onApprove === "function";
 
   return (
     <div className="table-wrap">
@@ -25,8 +28,7 @@ export default function FamilyTable({
               Members
             </th>
             <th scope="col">Status</th>
-            {showApprovedBy && <th scope="col">Approved by</th>}
-            {renderActions && <th scope="col">Actions</th>}
+            {showActions && <th scope="col">Actions</th>}
           </tr>
         </thead>
         <tbody>
@@ -38,11 +40,27 @@ export default function FamilyTable({
               <td className="numeric">{family.members}</td>
               <td>
                 <StatusBadge status={family.status} />
+                {family.approvedBy && (
+                  <span className="table-note">
+                    Approved by {family.approvedBy}
+                  </span>
+                )}
               </td>
-              {showApprovedBy && (
-                <td>{family.approvedBy ?? "—"}</td>
+              {showActions && (
+                <td>
+                  {family.status === "review" && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="approve-button"
+                      disabled={busy}
+                      onClick={() => onApprove(family.cnic)}
+                    >
+                      Approve
+                    </Button>
+                  )}
+                </td>
               )}
-              {renderActions && <td>{renderActions(family)}</td>}
             </tr>
           ))}
         </tbody>
