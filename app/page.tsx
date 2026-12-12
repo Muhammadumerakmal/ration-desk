@@ -12,17 +12,31 @@ import {
   type Item,
   type MonthlyReport,
   type RationDesk,
-  type Status,
 } from "../lib/ration-desk";
+import SiteHeader from "../components/SiteHeader";
+import SectionCard from "../components/SectionCard";
+import MessageBanner from "../components/MessageBanner";
+import FormField from "../components/FormField";
+import Button from "../components/Button";
+import FamilyTable from "../components/FamilyTable";
+import StockGrid from "../components/StockGrid";
+import ReportPanel from "../components/ReportPanel";
+import EmptyState from "../components/EmptyState";
 
 const STORAGE_KEY = "ration-desk-families";
-const STOCK_UNITS: Record<Item, string> = {
-  flour: "kg",
-  rice: "kg",
-  sugar: "kg",
-  oil: "litres",
-  daal: "kg",
-};
+
+type SectionMessage = {
+  text: string;
+  kind: "success" | "error";
+} | null;
+
+type FamilyFieldName =
+  | "name"
+  | "cnic"
+  | "phone"
+  | "area"
+  | "members"
+  | "income";
 
 function readSavedDesk(): DeskData | undefined {
   if (typeof window === "undefined") {
@@ -42,36 +56,34 @@ function readSavedDesk(): DeskData | undefined {
   }
 }
 
-function statusLabel(status: Status): string {
-  if (status === "eligible") {
-    return "Eligible";
+function readSavedFamilies(): Family[] {
+  const saved = readSavedDesk();
+  const data = createRationDesk(saved).getData();
+  if (
+    typeof data === "object" &&
+    data !== null &&
+    "families" in data &&
+    Array.isArray((data as { families?: unknown }).families)
+  ) {
+    return (data as { families: Family[] }).families;
   }
-  if (status === "review") {
-    return "Supervisor review";
-  }
-  return "Not eligible";
+  return [];
 }
 
 export default function Home() {
   const [desk] = useState<RationDesk>(() =>
     createRationDesk(readSavedDesk()),
   );
-  const [families, setFamilies] = useState<Family[]>(() => {
-    const saved = readSavedDesk();
-    const savedDesk = createRationDesk(saved);
-    const data = savedDesk.getData();
-    if (
-      typeof data === "object" &&
-      data !== null &&
-      "families" in data &&
-      Array.isArray((data as { families?: unknown }).families)
-    ) {
-      return (data as { families: Family[] }).families;
-    }
-    return [];
-  });
-  const [message, setMessage] = useState("");
-  const [messageType, setMessageType] = useState<"success" | "error">("success");
+  const [families, setFamilies] = useState<Family[]>(readSavedFamilies);
+
+  const [familiesMessage, setFamiliesMessage] =
+    useState<SectionMessage>(null);
+  const [stockMessage, setStockMessage] = useState<SectionMessage>(null);
+  const [distributionMessage, setDistributionMessage] =
+    useState<SectionMessage>(null);
+
+  const [invalidFields, setInvalidFields] = useState<Set<string>>(new Set());
+
   const [name, setName] = useState("");
   const [cnic, setCnic] = useState("");
   const [phone, setPhone] = useState("");
@@ -93,31 +105,6 @@ export default function Home() {
     setStock(currentDesk.getStock());
   }
 
-  function handleAddStock(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (stockItem === "") {
-      setMessage("Select a stock item.");
-      setMessageType("error");
-      return;
-    }
-
-    const quantity = Number(stockQuantity);
-    const result = desk.addStock(stockItem, quantity);
-    if (!result.ok) {
-      setMessage(result.error);
-      setMessageType("error");
-      return;
-    }
-
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
-    refreshStock(desk);
-    setMessage(`${stockItem} stock updated successfully.`);
-    setMessageType("success");
-    setStockItem("");
-    setStockQuantity("");
-  }
-
   function refreshFamilies(currentDesk: RationDesk) {
     const data = currentDesk.getData();
     if (
@@ -130,31 +117,80 @@ export default function Home() {
     }
   }
 
+  function handleAddStock(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (stockItem === "") {
+      setStockMessage({ text: "Select a stock item.", kind: "error" });
+      return;
+    }
+
+    const quantity = Number(stockQuantity);
+    const result = desk.addStock(stockItem, quantity);
+    if (!result.ok) {
+      setStockMessage({ text: result.error, kind: "error" });
+      return;
+    }
+
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
+    refreshStock(desk);
+    setStockMessage({
+      text: `${stockItem} stock updated successfully.`,
+      kind: "success",
+    });
+    setStockItem("");
+    setStockQuantity("");
+  }
+
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const membersNumber = Number(members);
-    const incomeNumber = Number(income);
+    const emptyFields = new Set<FamilyFieldName>();
+    if (name.trim() === "") emptyFields.add("name");
+    if (cnic.trim() === "") emptyFields.add("cnic");
+    if (phone.trim() === "") emptyFields.add("phone");
+    if (area === "") emptyFields.add("area");
+    if (members.trim() === "") emptyFields.add("members");
+    if (income.trim() === "") emptyFields.add("income");
+
+    if (emptyFields.size > 0) {
+      setInvalidFields(emptyFields);
+      setFamiliesMessage({
+        text: "Fill in every field before registering.",
+        kind: "error",
+      });
+      return;
+    }
+
+    setInvalidFields(new Set());
+
     const input: FamilyInput = {
       name,
       cnic,
       phone,
       area,
-      members: membersNumber,
-      income: incomeNumber,
+      members: Number(members),
+      income: Number(income),
     };
 
     const result = desk.registerFamily(input);
     if (!result.ok) {
-      setMessage(result.error);
-      setMessageType("error");
+      setFamiliesMessage({ text: result.error, kind: "error" });
       return;
     }
 
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
     refreshFamilies(desk);
-    setMessage(`Family registered successfully. Status: ${statusLabel(result.status)}.`);
-    setMessageType("success");
+    setFamiliesMessage({
+      text: `Family registered successfully. Status: ${
+        result.status === "eligible"
+          ? "Eligible"
+          : result.status === "review"
+            ? "Supervisor review"
+            : "Not eligible"
+      }.`,
+      kind: "success",
+    });
     setName("");
     setCnic("");
     setPhone("");
@@ -168,18 +204,17 @@ export default function Home() {
 
     const result = desk.distribute(distributionCnic, distributionDate);
     if (!result.ok) {
-      setMessage(result.error);
-      setMessageType("error");
+      setDistributionMessage({ text: result.error, kind: "error" });
       return;
     }
 
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
     refreshStock(desk);
     refreshFamilies(desk);
-    setMessage(
-      `Distribution successful. Slip: ${result.slip}. CNIC: ${maskCnic(distributionCnic)}.`,
-    );
-    setMessageType("success");
+    setDistributionMessage({
+      text: `Distribution successful. Slip: ${result.slip}. CNIC: ${maskCnic(distributionCnic)}.`,
+      kind: "success",
+    });
     setDistributionCnic("");
     setDistributionDate("");
   }
@@ -208,19 +243,19 @@ export default function Home() {
     const rows = [
       ["Section", "Area or item", "Value"],
       ["Families served", "", String(monthlyReport.familiesServed)],
-      ...AREAS.map((area) => [
+      ...AREAS.map((areaName) => [
         "Area",
-        area,
-        String(monthlyReport.byArea[area]),
+        areaName,
+        String(monthlyReport.byArea[areaName]),
       ]),
       ...ITEMS.map((item) => [
         "Stock used",
         item,
         String(monthlyReport.stockUsed[item]),
       ]),
-      ...monthlyReport.notServed.map((cnic) => [
+      ...monthlyReport.notServed.map((maskedCnic) => [
         "Eligible not served",
-        cnic,
+        maskedCnic,
         "1",
       ]),
     ];
@@ -244,274 +279,278 @@ export default function Home() {
     URL.revokeObjectURL(url);
   }
 
+  const fieldError = (field: FamilyFieldName): string | undefined =>
+    invalidFields.has(field) ? "This field is required." : undefined;
+
+  const invalidAttr = (field: FamilyFieldName): "true" | undefined =>
+    invalidFields.has(field) ? "true" : undefined;
+
   return (
-    <main>
-      <h1>Ration Desk</h1>
-      <section aria-labelledby="families-heading">
-        <h2 id="families-heading">Families</h2>
+    <>
+      <SiteHeader />
+      <main id="main">
+        <h1>Ration Desk</h1>
+        <p className="card__subtitle">
+          Register families, track stock, distribute rations, and produce
+          monthly reports.
+        </p>
 
-        <form onSubmit={handleSubmit} noValidate>
-          <div className="form-grid">
-            <label>
-              Head of family
-              <input
-                type="text"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-            </label>
+        <SectionCard
+          id="families"
+          title="Families"
+          subtitle="Register a household once. CNIC must be unique."
+        >
+          <form onSubmit={handleSubmit} noValidate>
+            <div className="form-grid">
+              <FormField id="family-name" label="Head of family" error={fieldError("name")}>
+                <input
+                  id="family-name"
+                  type="text"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  aria-invalid={invalidAttr("name")}
+                  aria-describedby={fieldError("name") ? "family-name-error" : undefined}
+                  required
+                />
+              </FormField>
 
-            <label>
-              CNIC
-              <input
-                type="text"
-                value={cnic}
-                onChange={(event) => setCnic(event.target.value)}
-                placeholder="42101-*******-1"
-                required
-              />
-            </label>
-
-            <label>
-              Phone
-              <input
-                type="tel"
-                value={phone}
-                onChange={(event) => setPhone(event.target.value)}
-                placeholder="03001234567"
-                required
-              />
-            </label>
-
-            <label>
-              Area
-              <select
-                value={area}
-                onChange={(event) => setArea(event.target.value)}
-                required
+              <FormField
+                id="family-cnic"
+                label="CNIC"
+                hint="Format: 42101-1234567-1"
+                error={fieldError("cnic")}
               >
-                <option value="">Select an area</option>
-                {AREAS.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <input
+                  id="family-cnic"
+                  type="text"
+                  value={cnic}
+                  onChange={(event) => setCnic(event.target.value)}
+                  placeholder="42101-*******-1"
+                  aria-invalid={invalidAttr("cnic")}
+                  aria-describedby={
+                    fieldError("cnic")
+                      ? "family-cnic-hint family-cnic-error"
+                      : "family-cnic-hint"
+                  }
+                  required
+                />
+              </FormField>
 
-            <label>
-              Family members
-              <input
-                type="number"
-                min="1"
-                max="20"
-                step="1"
-                value={members}
-                onChange={(event) => setMembers(event.target.value)}
-                required
-              />
-            </label>
+              <FormField id="family-phone" label="Phone" error={fieldError("phone")}>
+                <input
+                  id="family-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  placeholder="03001234567"
+                  aria-invalid={invalidAttr("phone")}
+                  aria-describedby={fieldError("phone") ? "family-phone-error" : undefined}
+                  required
+                />
+              </FormField>
 
-            <label>
-              Monthly household income (Rs)
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={income}
-                onChange={(event) => setIncome(event.target.value)}
-                required
-              />
-            </label>
-          </div>
+              <FormField id="family-area" label="Area" error={fieldError("area")}>
+                <select
+                  id="family-area"
+                  value={area}
+                  onChange={(event) => setArea(event.target.value)}
+                  aria-invalid={invalidAttr("area")}
+                  aria-describedby={fieldError("area") ? "family-area-error" : undefined}
+                  required
+                >
+                  <option value="">Select an area</option>
+                  {AREAS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
 
-          <button type="submit">Register family</button>
-        </form>
-
-        {message && (
-          <p
-            className={messageType === "error" ? "message error" : "message success"}
-            role="status"
-            aria-live="polite"
-          >
-            {message}
-          </p>
-        )}
-      </section>
-
-      <section aria-labelledby="stock-heading">
-        <h2 id="stock-heading">Stock</h2>
-        <form onSubmit={handleAddStock} noValidate>
-          <div className="form-grid">
-            <label>
-              Stock item
-              <select
-                value={stockItem}
-                onChange={(event) =>
-                  setStockItem(event.target.value as Item | "")
-                }
-                required
+              <FormField
+                id="family-members"
+                label="Family members"
+                hint="1 to 20"
+                error={fieldError("members")}
               >
-                <option value="">Select an item</option>
-                {ITEMS.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <input
+                  id="family-members"
+                  type="number"
+                  min="1"
+                  max="20"
+                  step="1"
+                  value={members}
+                  onChange={(event) => setMembers(event.target.value)}
+                  aria-invalid={invalidAttr("members")}
+                  aria-describedby={
+                    fieldError("members")
+                      ? "family-members-hint family-members-error"
+                      : "family-members-hint"
+                  }
+                  required
+                />
+              </FormField>
 
-            <label>
-              Quantity
-              <input
-                type="number"
-                min="1"
-                step="1"
-                value={stockQuantity}
-                onChange={(event) => setStockQuantity(event.target.value)}
-                required
-              />
-            </label>
-          </div>
-          <button type="submit">Add stock</button>
-        </form>
+              <FormField
+                id="family-income"
+                label="Monthly household income (Rs)"
+                error={fieldError("income")}
+              >
+                <input
+                  id="family-income"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={income}
+                  onChange={(event) => setIncome(event.target.value)}
+                  aria-invalid={invalidAttr("income")}
+                  aria-describedby={fieldError("income") ? "family-income-error" : undefined}
+                  required
+                />
+              </FormField>
+            </div>
 
-        <ul className="stock-list" aria-label="Current stock">
-          {ITEMS.map((item) => (
-            <li key={item}>
-              <strong>{item}</strong>
-              <span>
-                {stock[item]} {STOCK_UNITS[item]}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
+            <Button type="submit">Register family</Button>
+          </form>
 
-      <section aria-labelledby="distribution-heading">
-        <h2 id="distribution-heading">Distribution Day</h2>
-        <form onSubmit={handleDistribute} noValidate>
-          <div className="form-grid">
-            <label>
-              CNIC
-              <input
-                type="text"
-                value={distributionCnic}
-                onChange={(event) =>
-                  setDistributionCnic(event.target.value)
-                }
-                placeholder="42101-*******-1"
-                required
-              />
-            </label>
+          {familiesMessage && (
+            <MessageBanner
+              text={familiesMessage.text}
+              kind={familiesMessage.kind}
+            />
+          )}
 
-            <label>
-              Distribution date
-              <input
-                type="date"
-                value={distributionDate}
-                onChange={(event) =>
-                  setDistributionDate(event.target.value)
-                }
-                required
-              />
-            </label>
-          </div>
-          <button type="submit">Give ration</button>
-        </form>
-      </section>
+          {families.length > 0 ? (
+            <FamilyTable families={families} />
+          ) : (
+            <EmptyState
+              title="No families registered yet"
+              message="Fill the form above and select Register family to add the first household."
+            />
+          )}
+        </SectionCard>
 
-      <section aria-labelledby="report-heading">
-        <h2 id="report-heading">Monthly Reports</h2>
-        <form onSubmit={handleGenerateReport} noValidate>
-          <div className="form-grid">
-            <label>
-              Report month
-              <input
-                type="month"
-                value={reportMonth}
-                onChange={(event) => setReportMonth(event.target.value)}
-                required
-              />
-            </label>
-          </div>
-          <button type="submit">Generate report</button>
-        </form>
+        <SectionCard
+          id="stock"
+          title="Stock"
+          subtitle="Add arriving quantities. Stock never goes below zero."
+        >
+          <form onSubmit={handleAddStock} noValidate>
+            <div className="form-grid">
+              <FormField id="stock-item" label="Stock item">
+                <select
+                  id="stock-item"
+                  value={stockItem}
+                  onChange={(event) =>
+                    setStockItem(event.target.value as Item | "")
+                  }
+                  required
+                >
+                  <option value="">Select an item</option>
+                  {ITEMS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
 
-        {reportError && (
-          <p className="message error" role="status" aria-live="polite">
-            {reportError}
-          </p>
-        )}
+              <FormField id="stock-quantity" label="Quantity">
+                <input
+                  id="stock-quantity"
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={stockQuantity}
+                  onChange={(event) => setStockQuantity(event.target.value)}
+                  required
+                />
+              </FormField>
+            </div>
+            <Button type="submit">Add stock</Button>
+          </form>
 
-        {reportLoading && (
-          <p role="status" aria-live="polite">
-            Loading report...
-          </p>
-        )}
+          {stockMessage && (
+            <MessageBanner text={stockMessage.text} kind={stockMessage.kind} />
+          )}
 
-        {monthlyReport && (
-          <div className="report-output" aria-live="polite">
-            <h3>Families served</h3>
-            <p>{monthlyReport.familiesServed}</p>
+          <StockGrid stock={stock} />
+        </SectionCard>
 
-            <h3>Families by area</h3>
-            <ul className="report-list">
-              {AREAS.map((area) => (
-                <li key={area}>
-                  <strong>{area}</strong>
-                  <span>{monthlyReport.byArea[area]}</span>
-                </li>
-              ))}
-            </ul>
+        <SectionCard
+          id="distribution"
+          title="Distribution Day"
+          subtitle="Give one monthly package per eligible family."
+        >
+          <form onSubmit={handleDistribute} noValidate>
+            <div className="form-grid">
+              <FormField id="distribution-cnic" label="CNIC" hint="Format: 42101-1234567-1">
+                <input
+                  id="distribution-cnic"
+                  type="text"
+                  value={distributionCnic}
+                  onChange={(event) => setDistributionCnic(event.target.value)}
+                  placeholder="42101-*******-1"
+                  aria-describedby="distribution-cnic-hint"
+                  required
+                />
+              </FormField>
 
-            <h3>Stock used</h3>
-            <ul className="report-list">
-              {ITEMS.map((item) => (
-                <li key={item}>
-                  <strong>{item}</strong>
-                  <span>
-                    {monthlyReport.stockUsed[item]} {STOCK_UNITS[item]}
-                  </span>
-                </li>
-              ))}
-            </ul>
+              <FormField id="distribution-date" label="Distribution date">
+                <input
+                  id="distribution-date"
+                  type="date"
+                  value={distributionDate}
+                  onChange={(event) => setDistributionDate(event.target.value)}
+                  required
+                />
+              </FormField>
+            </div>
+            <Button type="submit">Give ration</Button>
+          </form>
 
-            <h3>Eligible families not served</h3>
-            {monthlyReport.notServed.length > 0 ? (
-              <ul>
-                {monthlyReport.notServed.map((cnic) => (
-                  <li key={cnic}>{cnic}</li>
-                ))}
-              </ul>
-            ) : (
-              <p>No eligible families are missing this month's distribution.</p>
-            )}
+          {distributionMessage && (
+            <MessageBanner
+              text={distributionMessage.text}
+              kind={distributionMessage.kind}
+            />
+          )}
+        </SectionCard>
 
-            <button type="button" onClick={handleDownloadReport}>
-              Download CSV
-            </button>
-          </div>
-        )}
-      </section>
+        <SectionCard
+          id="reports"
+          title="Monthly Reports"
+          subtitle="Summarise one month of distribution activity."
+        >
+          <form onSubmit={handleGenerateReport} noValidate>
+            <div className="form-grid">
+              <FormField id="report-month" label="Report month">
+                <input
+                  id="report-month"
+                  type="month"
+                  value={reportMonth}
+                  onChange={(event) => setReportMonth(event.target.value)}
+                  required
+                />
+              </FormField>
+            </div>
+            <Button type="submit" disabled={reportLoading}>
+              {reportLoading ? "Generating..." : "Generate report"}
+            </Button>
+          </form>
 
-      {families.length > 0 && (
-        <section aria-labelledby="registered-heading">
-          <h2 id="registered-heading">Registered families</h2>
-          <ul className="family-list">
-            {families.map((family) => (
-              <li key={family.cnic}>
-                <strong>{family.name}</strong>
-                <span>CNIC: {maskCnic(family.cnic)}</span>
-                <span>Area: {family.area}</span>
-                <span>Members: {family.members}</span>
-                <span>Status: {statusLabel(family.status)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </main>
+          {reportError && (
+            <MessageBanner text={reportError} kind="error" />
+          )}
+
+          {monthlyReport && (
+            <ReportPanel report={monthlyReport} onDownload={handleDownloadReport} />
+          )}
+        </SectionCard>
+      </main>
+      <footer className="site-footer">
+        Ration Desk — test data only. No real personal records are stored.
+      </footer>
+    </>
   );
 }

@@ -42,7 +42,7 @@ export type FamilyInput = {
   income: number; // monthly income of the whole family, in rupees
 };
 
-export type Family = FamilyInput & { status: Status };
+export type Family = FamilyInput & { status: Status; approvedBy?: string };
 
 /** Every action returns { ok: true, ... } or { ok: false, error: "clear message" }. */
 export type Fail = { ok: false; error: string };
@@ -61,6 +61,7 @@ export type DeskData = unknown;
 export type RationDesk = {
   registerFamily(input: FamilyInput): Result<{ status: Status }>;
   getFamily(cnic: string): Family | undefined;
+  approveFamily(cnic: string, approvedBy: string): Result<{ status: Status }>;
   addStock(item: string, quantity: number): Result;
   getStock(): Record<Item, number>;
   getLowStockItems(): Item[];
@@ -128,7 +129,7 @@ export function createRationDesk(saved?: DeskData): RationDesk {
             family.status === "review" ||
             family.status === "not_eligible")
         ) {
-          families.push({
+          const savedFamily: Family = {
             name: family.name,
             cnic: family.cnic,
             phone: family.phone,
@@ -136,7 +137,14 @@ export function createRationDesk(saved?: DeskData): RationDesk {
             members: family.members,
             income: family.income,
             status: family.status,
-          });
+          };
+          if (
+            typeof family.approvedBy === "string" &&
+            family.approvedBy.trim().length > 0
+          ) {
+            savedFamily.approvedBy = family.approvedBy;
+          }
+          families.push(savedFamily);
         }
       }
     }
@@ -304,6 +312,47 @@ export function createRationDesk(saved?: DeskData): RationDesk {
   function getFamily(cnic: string): Family | undefined {
     const family = data.families.find((item) => item.cnic === cnic);
     return family ? { ...family } : undefined;
+  }
+
+  /**
+   * A supervisor approves a family waiting for review: the family becomes
+   * eligible and the supervisor's own name is kept on it.
+   * Anything else is refused and nothing is saved.
+   */
+  function approveFamily(
+    cnic: string,
+    approvedBy: string,
+  ): Result<{ status: Status }> {
+    if (typeof cnic !== "string" || !/^\d{5}-\d{7}-\d$/.test(cnic)) {
+      return { ok: false, error: "CNIC must look like 42101-1234567-1." };
+    }
+
+    if (typeof approvedBy !== "string" || approvedBy.trim().length === 0) {
+      return { ok: false, error: "Supervisor name is required." };
+    }
+
+    const family = data.families.find((item) => item.cnic === cnic);
+    if (!family) {
+      return { ok: false, error: "This CNIC is not registered." };
+    }
+
+    if (family.status !== "review") {
+      return {
+        ok: false,
+        error: "Only families waiting for supervisor review can be approved.",
+      };
+    }
+
+    data = {
+      ...data,
+      families: data.families.map((item) =>
+        item.cnic === cnic
+          ? { ...item, status: "eligible" as Status, approvedBy: approvedBy.trim() }
+          : item,
+      ),
+    };
+
+    return { ok: true, status: "eligible" };
   }
 
   function getStock(): Record<Item, number> {
@@ -480,6 +529,7 @@ export function createRationDesk(saved?: DeskData): RationDesk {
   return {
     registerFamily,
     getFamily,
+    approveFamily,
     addStock,
     getStock,
     getLowStockItems,

@@ -51,6 +51,11 @@ export async function ensureDatabase() {
   `;
 
   await sql`
+    ALTER TABLE families
+    ADD COLUMN IF NOT EXISTS approved_by text
+  `;
+
+  await sql`
     WITH ordered AS (
       SELECT cnic, ROW_NUMBER() OVER (ORDER BY cnic) AS registration_order
       FROM families
@@ -108,7 +113,7 @@ export async function loadDatabaseState(): Promise<DeskData> {
   const sql = getSql();
 
   const familyRows = await sql`
-    SELECT cnic, name, phone, area, members, monthly_income AS income, status
+    SELECT cnic, name, phone, area, members, monthly_income AS income, status, approved_by
     FROM families
     ORDER BY registration_order NULLS LAST, cnic
   ` as Array<{
@@ -119,6 +124,7 @@ export async function loadDatabaseState(): Promise<DeskData> {
     members: number;
     income: number;
     status: "eligible" | "review" | "not_eligible";
+    approved_by: string | null;
   }>;
 
   const stockRows = await sql`
@@ -150,15 +156,21 @@ export async function loadDatabaseState(): Promise<DeskData> {
   }
 
   const saved: SavedData = {
-    families: familyRows.map((row) => ({
-      name: row.name,
-      cnic: row.cnic,
-      phone: row.phone,
-      area: row.area,
-      members: Number(row.members),
-      income: Number(row.income),
-      status: row.status,
-    })),
+    families: familyRows.map((row) => {
+      const family: Family = {
+        name: row.name,
+        cnic: row.cnic,
+        phone: row.phone,
+        area: row.area,
+        members: Number(row.members),
+        income: Number(row.income),
+        status: row.status,
+      };
+      if (typeof row.approved_by === "string" && row.approved_by.length > 0) {
+        family.approvedBy = row.approved_by;
+      }
+      return family;
+    }),
     stock,
     distributions: distributionRows.map((row) => ({
       cnic: row.cnic,
@@ -202,7 +214,8 @@ export async function importDatabaseState(saved: DeskData) {
         members,
         monthly_income,
         status,
-        registration_order
+        registration_order,
+        approved_by
       )
       VALUES (
         ${family.cnic},
@@ -212,7 +225,8 @@ export async function importDatabaseState(saved: DeskData) {
         ${family.members},
         ${family.income},
         ${family.status},
-        ${index}
+        ${index},
+        ${family.approvedBy ?? null}
       )
     `);
   }
@@ -324,4 +338,24 @@ export async function getMonthlyReportDatabase(month: string) {
   const saved = await loadDatabaseState();
   const desk = createRationDesk(saved);
   return desk.getMonthlyReport(month);
+}
+
+export async function approveFamilyDatabase(cnic: string, approvedBy: string) {
+  await ensureDatabase();
+  const saved = await loadDatabaseState();
+  const desk = createRationDesk(saved);
+  const result = desk.approveFamily(cnic, approvedBy);
+  if (!result.ok) {
+    return result;
+  }
+
+  const sql = getSql();
+  await sql`
+    UPDATE families
+    SET status = 'eligible', approved_by = ${approvedBy.trim()}
+    WHERE cnic = ${cnic}
+  `;
+
+  const data = await loadDatabaseState();
+  return { ok: true as const, status: result.status, data };
 }
