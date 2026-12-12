@@ -55,7 +55,10 @@ export type RationDesk = {
 
 /** Hides the middle of a CNIC: "42101-1234567-1" becomes "42101-*******-1". */
 export function maskCnic(cnic: string): string {
-  throw new Error("Not built yet");
+  if (/^\d{5}-\d{7}-\d$/.test(cnic)) {
+    return cnic.replace(/-\d{7}-/, "-*******-");
+  }
+  return "***************";
 }
 
 /**
@@ -63,5 +66,187 @@ export function maskCnic(cnic: string): string {
  * Each desk keeps its own data: two desks never share families, stock or slips.
  */
 export function createRationDesk(saved?: DeskData): RationDesk {
-  throw new Error("Not built yet");
+  type SavedDeskData = {
+    families: Family[];
+  };
+
+  function readSavedData(value: DeskData): SavedDeskData {
+    if (typeof value !== "object" || value === null) {
+      return { families: [] };
+    }
+
+    const candidate = value as { families?: unknown };
+    if (!Array.isArray(candidate.families)) {
+      return { families: [] };
+    }
+
+    const families: Family[] = [];
+    for (const item of candidate.families) {
+      if (typeof item !== "object" || item === null) {
+        continue;
+      }
+      const family = item as Partial<Family>;
+      if (
+        typeof family.name === "string" &&
+        typeof family.cnic === "string" &&
+        typeof family.phone === "string" &&
+        typeof family.area === "string" &&
+        typeof family.members === "number" &&
+        typeof family.income === "number" &&
+        (family.status === "eligible" ||
+          family.status === "review" ||
+          family.status === "not_eligible")
+      ) {
+        families.push({
+          name: family.name,
+          cnic: family.cnic,
+          phone: family.phone,
+          area: family.area,
+          members: family.members,
+          income: family.income,
+          status: family.status,
+        });
+      }
+    }
+    return { families };
+  }
+
+  let data = readSavedData(saved);
+
+  function cloneData(): SavedDeskData {
+    return {
+      families: data.families.map((family) => ({ ...family })),
+    };
+  }
+
+  function isValidWholeNumber(value: number): boolean {
+    return typeof value === "number" &&
+      Number.isFinite(value) &&
+      Number.isInteger(value);
+  }
+
+  function calculateStatus(family: FamilyInput): Status {
+    if (family.income <= family.members * 8000) {
+      return "eligible";
+    }
+    if (family.income <= family.members * 12000) {
+      return "review";
+    }
+    return "not_eligible";
+  }
+
+  function registerFamily(input: FamilyInput): Result<{ status: Status }> {
+    if (typeof input !== "object" || input === null) {
+      return { ok: false, error: "Family information is required." };
+    }
+
+    if (typeof input.name !== "string" || input.name.trim().length === 0) {
+      return { ok: false, error: "Head of family name is required." };
+    }
+
+    if (!/^\d{5}-\d{7}-\d$/.test(input.cnic)) {
+      return { ok: false, error: "CNIC must look like 42101-1234567-1." };
+    }
+
+    if (!/^03\d{9}$/.test(input.phone)) {
+      return { ok: false, error: "Phone must be 11 digits and start with 03." };
+    }
+
+    if (!AREAS.includes(input.area as Area)) {
+      return { ok: false, error: "Select one of the approved areas." };
+    }
+
+    if (
+      !isValidWholeNumber(input.members) ||
+      input.members < 1 ||
+      input.members > 20
+    ) {
+      return { ok: false, error: "Family members must be a whole number from 1 to 20." };
+    }
+
+    if (
+      !isValidWholeNumber(input.income) ||
+      input.income < 0
+    ) {
+      return { ok: false, error: "Monthly income must be a whole number of rupees." };
+    }
+
+    if (data.families.some((family) => family.cnic === input.cnic)) {
+      return { ok: false, error: "This CNIC is already registered." };
+    }
+
+    const status = calculateStatus(input);
+    const family: Family = {
+      name: input.name.trim(),
+      cnic: input.cnic,
+      phone: input.phone,
+      area: input.area,
+      members: input.members,
+      income: input.income,
+      status,
+    };
+
+    data = {
+      families: [...data.families, family],
+    };
+
+    return { ok: true, status };
+  }
+
+  function getFamily(cnic: string): Family | undefined {
+    const family = data.families.find((item) => item.cnic === cnic);
+    return family ? { ...family } : undefined;
+  }
+
+  function getStock(): Record<Item, number> {
+    return { flour: 0, rice: 0, sugar: 0, oil: 0, daal: 0 };
+  }
+
+  function addStock(): Result {
+    return { ok: false, error: "Stock management is not available in this feature." };
+  }
+
+  function getLowStockItems(): Item[] {
+    return [];
+  }
+
+  function distribute(): Result<{ slip: string; package: Record<Item, number> }> {
+    return { ok: false, error: "Distribution is not available in this feature." };
+  }
+
+  function getMonthlyReport(): MonthlyReport {
+    return {
+      familiesServed: 0,
+      byArea: {
+        "Naya Nazimabad": 0,
+        Orangi: 0,
+        Korangi: 0,
+        Lyari: 0,
+        Malir: 0,
+      },
+      stockUsed: {
+        flour: 0,
+        rice: 0,
+        sugar: 0,
+        oil: 0,
+        daal: 0,
+      },
+      notServed: [],
+    };
+  }
+
+  function getData(): DeskData {
+    return cloneData();
+  }
+
+  return {
+    registerFamily,
+    getFamily,
+    addStock,
+    getStock,
+    getLowStockItems,
+    distribute,
+    getMonthlyReport,
+    getData,
+  };
 }

@@ -5,3 +5,73 @@ body {
   padding: 0 16px;
   color: #1c2430;
 }
+
+section {
+  margin-top: 24px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 700;
+}
+
+input,
+select,
+button {
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: 8px 10px;
+  font: inherit;
+}
+
+button {
+  margin-top: 16px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+input:focus,
+select:focus,
+button:focus {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.message {
+  padding: 12px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.message.error {
+  border: 2px solid #b91c1c;
+  color: #7f1d1d;
+}
+
+.message.success {
+  border: 2px solid #166534;
+  color: #14532d;
+}
+
+.family-list {
+  list-style: none;
+  padding: 0;
+}
+
+.family-list li {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid #9ca3af;
+  border-radius: 4px;
+}

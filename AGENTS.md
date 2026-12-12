@@ -6,46 +6,109 @@ Replace every "Write here" line. Look at the assignment, Part 6, for examples.
 Write rules about HOW to work. Do not write features here: features go in specs. -->
 
 ## 1. About the project
-<!-- 2 or 3 lines: what is this app, and who uses it? -->
-Write here
+Ration Desk is a beginner-friendly web app for a Karachi welfare desk.
+Volunteers register families, manage ration stock, distribute packages, and
+produce monthly reports. The app uses only made-up names and test details.
 
 ## 2. Tech and folders
-<!-- Which tools? Which folder holds what? -->
 - Next.js (App Router) with TypeScript. Tests with Vitest.
-- Write here: what goes in app/, lib/, tests/ and specs/
+- `app/` contains pages and React UI.
+- `lib/ration-desk.ts` contains only business rules and data types.
+- `tests/` contains Vitest test files.
+- `specs/` contains feature specifications, plans, and ordered tasks.
+- Each feature uses `spec.md`, `plan.md`, and `tasks.md` under its feature folder.
 
 ## 3. Commands
 - Install: `npm install`
 - Run the app: `npm run dev`, then open http://localhost:3000
 - Run tests: `npm test`
+- Watch tests: `npm run test:watch`
 - Check the build: `npm run build`
 
 ## 4. How we work
-<!-- The order AI must follow. Example: read the spec first, one task at a time, stop after each task. -->
-- Write here
+- Read `CLIENT-BRIEF.md`, this file, the relevant spec, and `lib/ration-desk.ts`
+  before changing code.
+- Implement features in order: Families, Stock, Distribution day, Monthly report.
+- Follow Spec-Driven Development: spec, plan, tasks, then implementation.
+- Work one task at a time and stop after the task is verified.
+- Write the failing test before the implementation.
+- Ask for clarification when requirements are missing instead of inventing rules.
 
 ## 5. Code rules
-<!-- Example: keep business rules in lib/ only. Small functions. Simple names. -->
-- Write here
+- Keep business rules in `lib/ration-desk.ts`; no React, localStorage, database,
+  or screen output belongs in this file.
+- Preserve every exported name, input, output, and lead-defined contract in
+  `lib/ration-desk.ts`.
+- Use small named functions and clear TypeScript types.
+- Do not use `any` or silently ignore validation or operation failures.
+- Every action must return `{ ok: true, ... }` or
+  `{ ok: false, error: "clear message" }`.
+- Validation or distribution failure must save nothing and change no stock.
+- Use semantic React components and simple beginner-readable code.
+- Before changing Next.js APIs or conventions, read
+  `node_modules/next/dist/docs/`.
 
 ## 6. Testing rules
-<!-- Example: every rule in the spec has a test. Never delete or skip a test to make it pass. -->
-- Write here
+- Add Vitest coverage for every client-brief rule R1 through R26.
+- Tests cover CNIC, phone, area, family size, income, eligibility, duplicate
+  CNIC, stock, packages, low stock, distribution, slips, reports, masking,
+  CSV data, and atomic failures.
+- A test must fail before the implementation and pass after it.
+- Never delete or weaken a failing test to make the suite pass.
+- Keep the setup test in `tests/setup.test.ts`.
+- Run `npm test` and `npm run build` before every commit.
 
 ## 7. Git rules
-<!-- Example: one branch per feature. Never push straight to main. Commit message style. -->
-- Write here
+- Never commit directly to `main`.
+- Create a short-lived branch per feature or change.
+- Keep pull requests limited to one feature or tightly related change.
+- Link the relevant specification in the pull request.
+- Use conventional commit messages such as `feat:`, `test:`, `fix:`, and `docs:`.
+- Do not commit dependencies, build output, secrets, local environment files,
+  or personal data.
+- Commit specifications with the implementation they describe.
 
 ## 8. Safety and data
-<!-- Example: made-up data only. Never show a full CNIC. Ask before installing a package or deleting a file. -->
-- Write here
+- Never use or display real people's names, CNICs, or phone numbers.
+- Never show a full CNIC on the screen. Mask it as `42101-*******-1`.
+- Never commit `.env`, `.env.local`, credentials, or secrets.
+- The default saved-data level is browser storage, outside the business-rule file.
+- Optional Neon/Postgres support and login require explicit approval.
+- Ask before installing dependencies or changing database or CI configuration.
+- Treat distribution as atomic: validate eligibility, monthly duplicate status,
+  and all stock quantities before changing records or stock.
+- Show clear refusal or validation messages.
 
 ## 9. A task is done when
-<!-- Your checklist. Example: tests pass, build passes, tasks.md ticked. -->
-- Write here
+- The relevant specification and acceptance criteria exist.
+- The test-first implementation passes.
+- `npm test` passes.
+- `npm run build` passes.
+- No full CNIC or secret appears in the UI or repository.
+- Browser UI is keyboard usable, labeled, visible in focus, and readable.
+- No excluded feature was added.
+- Documentation and Git status are updated.
 
 ## 10. Function names (do not change)
 The lead's tests use these. They are written in `lib/ration-desk.ts`.
 - Keep every name, input and output in `lib/ration-desk.ts`. Build the insides only.
 - `lib/ration-desk.ts` holds the rules only. No React, no localStorage, no database code in it.
 - If a change card adds a new input, add it to `lib/ration-desk.ts` and to this list.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
