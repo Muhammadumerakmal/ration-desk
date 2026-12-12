@@ -10,6 +10,7 @@ import {
   type Family,
   type FamilyInput,
   type Item,
+  type MonthlyReport,
   type RationDesk,
   type Status,
 } from "../lib/ration-desk";
@@ -82,6 +83,11 @@ export default function Home() {
   const [stockQuantity, setStockQuantity] = useState("");
   const [distributionCnic, setDistributionCnic] = useState("");
   const [distributionDate, setDistributionDate] = useState("");
+  const [reportMonth, setReportMonth] = useState("");
+  const [monthlyReport, setMonthlyReport] =
+    useState<MonthlyReport | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState("");
 
   function refreshStock(currentDesk: RationDesk) {
     setStock(currentDesk.getStock());
@@ -176,6 +182,66 @@ export default function Home() {
     setMessageType("success");
     setDistributionCnic("");
     setDistributionDate("");
+  }
+
+  function handleGenerateReport(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(reportMonth)) {
+      setMonthlyReport(null);
+      setReportError("Select a valid month in YYYY-MM format.");
+      return;
+    }
+
+    setReportError("");
+    setReportLoading(true);
+    const report = desk.getMonthlyReport(reportMonth);
+    setMonthlyReport(report);
+    setReportLoading(false);
+  }
+
+  function handleDownloadReport() {
+    if (!monthlyReport) {
+      return;
+    }
+
+    const rows = [
+      ["Section", "Area or item", "Value"],
+      ["Families served", "", String(monthlyReport.familiesServed)],
+      ...AREAS.map((area) => [
+        "Area",
+        area,
+        String(monthlyReport.byArea[area]),
+      ]),
+      ...ITEMS.map((item) => [
+        "Stock used",
+        item,
+        String(monthlyReport.stockUsed[item]),
+      ]),
+      ...monthlyReport.notServed.map((cnic) => [
+        "Eligible not served",
+        cnic,
+        "1",
+      ]),
+    ];
+
+    const csv = rows
+      .map((row) =>
+        row
+          .map((value) => `"${String(value).replace(/"/g, '""')}"`)
+          .join(","),
+      )
+      .join("\n");
+
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "monthly-report.csv";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   return (
@@ -354,6 +420,80 @@ export default function Home() {
           </div>
           <button type="submit">Give ration</button>
         </form>
+      </section>
+
+      <section aria-labelledby="report-heading">
+        <h2 id="report-heading">Monthly Reports</h2>
+        <form onSubmit={handleGenerateReport} noValidate>
+          <div className="form-grid">
+            <label>
+              Report month
+              <input
+                type="month"
+                value={reportMonth}
+                onChange={(event) => setReportMonth(event.target.value)}
+                required
+              />
+            </label>
+          </div>
+          <button type="submit">Generate report</button>
+        </form>
+
+        {reportError && (
+          <p className="message error" role="status" aria-live="polite">
+            {reportError}
+          </p>
+        )}
+
+        {reportLoading && (
+          <p role="status" aria-live="polite">
+            Loading report...
+          </p>
+        )}
+
+        {monthlyReport && (
+          <div className="report-output" aria-live="polite">
+            <h3>Families served</h3>
+            <p>{monthlyReport.familiesServed}</p>
+
+            <h3>Families by area</h3>
+            <ul className="report-list">
+              {AREAS.map((area) => (
+                <li key={area}>
+                  <strong>{area}</strong>
+                  <span>{monthlyReport.byArea[area]}</span>
+                </li>
+              ))}
+            </ul>
+
+            <h3>Stock used</h3>
+            <ul className="report-list">
+              {ITEMS.map((item) => (
+                <li key={item}>
+                  <strong>{item}</strong>
+                  <span>
+                    {monthlyReport.stockUsed[item]} {STOCK_UNITS[item]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <h3>Eligible families not served</h3>
+            {monthlyReport.notServed.length > 0 ? (
+              <ul>
+                {monthlyReport.notServed.map((cnic) => (
+                  <li key={cnic}>{cnic}</li>
+                ))}
+              </ul>
+            ) : (
+              <p>No eligible families are missing this month's distribution.</p>
+            )}
+
+            <button type="button" onClick={handleDownloadReport}>
+              Download CSV
+            </button>
+          </div>
+        )}
       </section>
 
       {families.length > 0 && (

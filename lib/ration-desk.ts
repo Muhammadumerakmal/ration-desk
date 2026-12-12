@@ -413,8 +413,8 @@ export function createRationDesk(saved?: DeskData): RationDesk {
     return { ok: true, slip, package: { ...packageRecord } };
   }
 
-  function getMonthlyReport(): MonthlyReport {
-    return {
+  function getMonthlyReport(month: string): MonthlyReport {
+    const emptyReport: MonthlyReport = {
       familiesServed: 0,
       byArea: {
         "Naya Nazimabad": 0,
@@ -432,6 +432,45 @@ export function createRationDesk(saved?: DeskData): RationDesk {
       },
       notServed: [],
     };
+
+    if (
+      typeof month !== "string" ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)
+    ) {
+      return emptyReport;
+    }
+
+    const servedCnicSet = new Set<string>();
+    const distributionsInMonth = data.distributions.filter(
+      (record) => record.date.slice(0, 7) === month,
+    );
+
+    for (const record of distributionsInMonth) {
+      servedCnicSet.add(record.cnic);
+      for (const item of ITEMS) {
+        emptyReport.stockUsed[item] += record.package[item];
+      }
+    }
+
+    emptyReport.familiesServed = servedCnicSet.size;
+
+    for (const cnic of servedCnicSet) {
+      const family = data.families.find((item) => item.cnic === cnic);
+      if (family && AREAS.includes(family.area as Area)) {
+        emptyReport.byArea[family.area as Area] += 1;
+      }
+    }
+
+    for (const family of data.families) {
+      if (
+        family.status === "eligible" &&
+        !servedCnicSet.has(family.cnic)
+      ) {
+        emptyReport.notServed.push(maskCnic(family.cnic));
+      }
+    }
+
+    return emptyReport;
   }
 
   function getData(): DeskData {
