@@ -52,12 +52,16 @@ export default function SignUpPage() {
         </div>
 
         {state?.error && (
-          <p className="message error" role="alert">
+          <p className="message message--error" role="alert">
             {state.error}
           </p>
         )}
 
-        <button type="submit" disabled={isPending}>
+        <button
+          type="submit"
+          className="btn btn--primary"
+          disabled={isPending}
+        >
           {isPending ? "Creating account…" : "Sign up"}
         </button>
       </form>

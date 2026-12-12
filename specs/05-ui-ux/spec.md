@@ -1,7 +1,7 @@
 # Spec: UI/UX Rework
 
 - Feature: 05 UI/UX Rework
-- Status: Draft
+- Status: Done
 
 > A spec says WHAT and WHY. Do not write code, file names or libraries here.
 

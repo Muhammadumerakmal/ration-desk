@@ -1,7 +1,17 @@
 import { maskCnic, type Family } from "../lib/ration-desk";
 import StatusBadge from "./StatusBadge";
 
-export default function FamilyTable({ families }: { families: Family[] }) {
+type FamilyTableProps = {
+  families: Family[];
+  renderActions?: (family: Family) => React.ReactNode;
+};
+
+export default function FamilyTable({
+  families,
+  renderActions,
+}: FamilyTableProps) {
+  const showApprovedBy = families.some((family) => family.approvedBy);
+
   return (
     <div className="table-wrap">
       <table className="table">
@@ -15,6 +25,8 @@ export default function FamilyTable({ families }: { families: Family[] }) {
               Members
             </th>
             <th scope="col">Status</th>
+            {showApprovedBy && <th scope="col">Approved by</th>}
+            {renderActions && <th scope="col">Actions</th>}
           </tr>
         </thead>
         <tbody>
@@ -27,6 +39,10 @@ export default function FamilyTable({ families }: { families: Family[] }) {
               <td>
                 <StatusBadge status={family.status} />
               </td>
+              {showApprovedBy && (
+                <td>{family.approvedBy ?? "—"}</td>
+              )}
+              {renderActions && <td>{renderActions(family)}</td>}
             </tr>
           ))}
         </tbody>

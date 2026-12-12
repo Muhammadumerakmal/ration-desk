@@ -37,12 +37,16 @@ export default function SignInPage() {
         </div>
 
         {state?.error && (
-          <p className="message error" role="alert">
+          <p className="message message--error" role="alert">
             {state.error}
           </p>
         )}
 
-        <button type="submit" disabled={isPending}>
+        <button
+          type="submit"
+          className="btn btn--primary"
+          disabled={isPending}
+        >
           {isPending ? "Signing in…" : "Sign in"}
         </button>
       </form>
