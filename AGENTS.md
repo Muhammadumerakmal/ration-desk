@@ -94,6 +94,13 @@ The lead's tests use these. They are written in `lib/ration-desk.ts`.
 - Keep every name, input and output in `lib/ration-desk.ts`. Build the insides only.
 - `lib/ration-desk.ts` holds the rules only. No React, no localStorage, no database code in it.
 - If a change card adds a new input, add it to `lib/ration-desk.ts` and to this list.
+- `approveFamily(cnic, approvedBy)` — level 3 (06-login): a `review` family
+  becomes `eligible` and keeps the supervisor's own name; anything else is
+  refused and saves nothing.
+- Role rules live in `lib/auth/roles.ts` (no React, no database):
+  `parseSupervisorEmails(raw)`, `canApprove(email, supervisors)` and
+  `getRole(email, supervisors)`. Supervisor emails come from the
+  `SUPERVISOR_EMAILS` environment variable.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
