@@ -82,9 +82,17 @@ export function maskCnic(cnic: string): string {
  * Each desk keeps its own data: two desks never share families, stock or slips.
  */
 export function createRationDesk(saved?: DeskData): RationDesk {
+  type DistributionRecord = {
+    cnic: string;
+    date: string;
+    slip: string;
+    package: Record<Item, number>;
+  };
+
   type SavedDeskData = {
     families: Family[];
     stock: Record<Item, number>;
+    distributions: DistributionRecord[];
   };
 
   function readSavedData(value: DeskData): SavedDeskData {
@@ -92,10 +100,15 @@ export function createRationDesk(saved?: DeskData): RationDesk {
       return {
         families: [],
         stock: { flour: 0, rice: 0, sugar: 0, oil: 0, daal: 0 },
+        distributions: [],
       };
     }
 
-    const candidate = value as { families?: unknown; stock?: unknown };
+    const candidate = value as {
+      families?: unknown;
+      stock?: unknown;
+      distributions?: unknown;
+    };
 
     const families: Family[] = [];
     if (Array.isArray(candidate.families)) {
@@ -149,7 +162,55 @@ export function createRationDesk(saved?: DeskData): RationDesk {
         }
       }
     }
-    return { families, stock };
+
+    const distributions: DistributionRecord[] = [];
+    if (Array.isArray(candidate.distributions)) {
+      for (const item of candidate.distributions) {
+        if (typeof item !== "object" || item === null) {
+          continue;
+        }
+        const record = item as Partial<DistributionRecord>;
+        if (
+          typeof record.cnic === "string" &&
+          typeof record.date === "string" &&
+          typeof record.slip === "string" &&
+          typeof record.package === "object" &&
+          record.package !== null
+        ) {
+          const savedPackage = record.package as Partial<Record<Item, number>>;
+          let packageValid = true;
+          const packageRecord: Record<Item, number> = {
+            flour: 0,
+            rice: 0,
+            sugar: 0,
+            oil: 0,
+            daal: 0,
+          };
+          for (const itemName of ITEMS) {
+            const quantity = savedPackage[itemName];
+            if (
+              typeof quantity !== "number" ||
+              !Number.isFinite(quantity) ||
+              !Number.isInteger(quantity) ||
+              quantity < 0
+            ) {
+              packageValid = false;
+              break;
+            }
+            packageRecord[itemName] = quantity;
+          }
+          if (packageValid) {
+            distributions.push({
+              cnic: record.cnic,
+              date: record.date,
+              slip: record.slip,
+              package: packageRecord,
+            });
+          }
+        }
+      }
+    }
+    return { families, stock, distributions };
   }
 
   let data = readSavedData(saved);
@@ -158,6 +219,10 @@ export function createRationDesk(saved?: DeskData): RationDesk {
     return {
       families: data.families.map((family) => ({ ...family })),
       stock: { ...data.stock },
+      distributions: data.distributions.map((record) => ({
+        ...record,
+        package: { ...record.package },
+      })),
     };
   }
 
@@ -279,8 +344,73 @@ export function createRationDesk(saved?: DeskData): RationDesk {
     return [];
   }
 
-  function distribute(): Result<{ slip: string; package: Record<Item, number> }> {
-    return { ok: false, error: "Distribution is not available in this feature." };
+  function distribute(
+    cnic: string,
+    date: string,
+  ): Result<{ slip: string; package: Record<Item, number> }> {
+    if (typeof cnic !== "string" || !/^\d{5}-\d{7}-\d$/.test(cnic)) {
+      return { ok: false, error: "CNIC must look like 42101-1234567-1." };
+    }
+
+    if (
+      typeof date !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    ) {
+      return { ok: false, error: "Distribution date must look like 2026-12-14." };
+    }
+
+    const family = data.families.find((item) => item.cnic === cnic);
+    if (!family) {
+      return { ok: false, error: "This CNIC is not registered." };
+    }
+
+    if (family.status === "review") {
+      return { ok: false, error: "This family needs supervisor review." };
+    }
+    if (family.status === "not_eligible") {
+      return { ok: false, error: "This family is not eligible for ration." };
+    }
+
+    const month = date.slice(0, 7);
+    const alreadyDistributed = data.distributions.some(
+      (record) => record.cnic === cnic && record.date.slice(0, 7) === month,
+    );
+    if (alreadyDistributed) {
+      return { ok: false, error: "This family already received ration this month." };
+    }
+
+    const packageRecord =
+      family.members >= 5 ? { ...LARGE_PACKAGE } : { ...SMALL_PACKAGE };
+
+    for (const item of ITEMS) {
+      if (data.stock[item] < packageRecord[item]) {
+        return {
+          ok: false,
+          error: `Insufficient stock for ${item}.`,
+        };
+      }
+    }
+
+    const reducedStock: Record<Item, number> = { ...data.stock };
+    for (const item of ITEMS) {
+      reducedStock[item] -= packageRecord[item];
+    }
+
+    const slip = `SLIP-${data.distributions.length + 1}`;
+    const distributionRecord: DistributionRecord = {
+      cnic,
+      date,
+      slip,
+      package: { ...packageRecord },
+    };
+
+    data = {
+      ...data,
+      stock: reducedStock,
+      distributions: [...data.distributions, distributionRecord],
+    };
+
+    return { ok: true, slip, package: { ...packageRecord } };
   }
 
   function getMonthlyReport(): MonthlyReport {

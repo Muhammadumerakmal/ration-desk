@@ -80,6 +80,8 @@ export default function Home() {
   const [stock, setStock] = useState<Record<Item, number>>(() => desk.getStock());
   const [stockItem, setStockItem] = useState<Item | "">("");
   const [stockQuantity, setStockQuantity] = useState("");
+  const [distributionCnic, setDistributionCnic] = useState("");
+  const [distributionDate, setDistributionDate] = useState("");
 
   function refreshStock(currentDesk: RationDesk) {
     setStock(currentDesk.getStock());
@@ -153,6 +155,27 @@ export default function Home() {
     setArea("");
     setMembers("");
     setIncome("");
+  }
+
+  function handleDistribute(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const result = desk.distribute(distributionCnic, distributionDate);
+    if (!result.ok) {
+      setMessage(result.error);
+      setMessageType("error");
+      return;
+    }
+
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
+    refreshStock(desk);
+    refreshFamilies(desk);
+    setMessage(
+      `Distribution successful. Slip: ${result.slip}. CNIC: ${maskCnic(distributionCnic)}.`,
+    );
+    setMessageType("success");
+    setDistributionCnic("");
+    setDistributionDate("");
   }
 
   return (
@@ -298,6 +321,39 @@ export default function Home() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section aria-labelledby="distribution-heading">
+        <h2 id="distribution-heading">Distribution Day</h2>
+        <form onSubmit={handleDistribute} noValidate>
+          <div className="form-grid">
+            <label>
+              CNIC
+              <input
+                type="text"
+                value={distributionCnic}
+                onChange={(event) =>
+                  setDistributionCnic(event.target.value)
+                }
+                placeholder="42101-*******-1"
+                required
+              />
+            </label>
+
+            <label>
+              Distribution date
+              <input
+                type="date"
+                value={distributionDate}
+                onChange={(event) =>
+                  setDistributionDate(event.target.value)
+                }
+                required
+              />
+            </label>
+          </div>
+          <button type="submit">Give ration</button>
+        </form>
       </section>
 
       {families.length > 0 && (
