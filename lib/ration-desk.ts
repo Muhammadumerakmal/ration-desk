@@ -12,6 +12,22 @@
 export const AREAS = ["Naya Nazimabad", "Orangi", "Korangi", "Lyari", "Malir"] as const;
 export const ITEMS = ["flour", "rice", "sugar", "oil", "daal"] as const;
 
+const SMALL_PACKAGE: Record<Item, number> = {
+  flour: 10,
+  rice: 5,
+  sugar: 2,
+  oil: 2,
+  daal: 2,
+};
+
+const LARGE_PACKAGE: Record<Item, number> = {
+  flour: 20,
+  rice: 10,
+  sugar: 4,
+  oil: 4,
+  daal: 4,
+};
+
 export type Area = (typeof AREAS)[number];
 export type Item = (typeof ITEMS)[number];
 export type Status = "eligible" | "review" | "not_eligible";
@@ -68,47 +84,72 @@ export function maskCnic(cnic: string): string {
 export function createRationDesk(saved?: DeskData): RationDesk {
   type SavedDeskData = {
     families: Family[];
+    stock: Record<Item, number>;
   };
 
   function readSavedData(value: DeskData): SavedDeskData {
     if (typeof value !== "object" || value === null) {
-      return { families: [] };
+      return {
+        families: [],
+        stock: { flour: 0, rice: 0, sugar: 0, oil: 0, daal: 0 },
+      };
     }
 
-    const candidate = value as { families?: unknown };
-    if (!Array.isArray(candidate.families)) {
-      return { families: [] };
-    }
+    const candidate = value as { families?: unknown; stock?: unknown };
 
     const families: Family[] = [];
-    for (const item of candidate.families) {
-      if (typeof item !== "object" || item === null) {
-        continue;
-      }
-      const family = item as Partial<Family>;
-      if (
-        typeof family.name === "string" &&
-        typeof family.cnic === "string" &&
-        typeof family.phone === "string" &&
-        typeof family.area === "string" &&
-        typeof family.members === "number" &&
-        typeof family.income === "number" &&
-        (family.status === "eligible" ||
-          family.status === "review" ||
-          family.status === "not_eligible")
-      ) {
-        families.push({
-          name: family.name,
-          cnic: family.cnic,
-          phone: family.phone,
-          area: family.area,
-          members: family.members,
-          income: family.income,
-          status: family.status,
-        });
+    if (Array.isArray(candidate.families)) {
+      for (const item of candidate.families) {
+        if (typeof item !== "object" || item === null) {
+          continue;
+        }
+        const family = item as Partial<Family>;
+        if (
+          typeof family.name === "string" &&
+          typeof family.cnic === "string" &&
+          typeof family.phone === "string" &&
+          typeof family.area === "string" &&
+          typeof family.members === "number" &&
+          typeof family.income === "number" &&
+          (family.status === "eligible" ||
+            family.status === "review" ||
+            family.status === "not_eligible")
+        ) {
+          families.push({
+            name: family.name,
+            cnic: family.cnic,
+            phone: family.phone,
+            area: family.area,
+            members: family.members,
+            income: family.income,
+            status: family.status,
+          });
+        }
       }
     }
-    return { families };
+
+    const stock: Record<Item, number> = {
+      flour: 0,
+      rice: 0,
+      sugar: 0,
+      oil: 0,
+      daal: 0,
+    };
+    if (typeof candidate.stock === "object" && candidate.stock !== null) {
+      const savedStock = candidate.stock as Partial<Record<Item, number>>;
+      for (const item of ITEMS) {
+        const quantity = savedStock[item];
+        if (
+          typeof quantity === "number" &&
+          Number.isFinite(quantity) &&
+          Number.isInteger(quantity) &&
+          quantity >= 0
+        ) {
+          stock[item] = quantity;
+        }
+      }
+    }
+    return { families, stock };
   }
 
   let data = readSavedData(saved);
@@ -116,6 +157,7 @@ export function createRationDesk(saved?: DeskData): RationDesk {
   function cloneData(): SavedDeskData {
     return {
       families: data.families.map((family) => ({ ...family })),
+      stock: { ...data.stock },
     };
   }
 
@@ -187,6 +229,7 @@ export function createRationDesk(saved?: DeskData): RationDesk {
     };
 
     data = {
+      ...data,
       families: [...data.families, family],
     };
 
@@ -199,11 +242,37 @@ export function createRationDesk(saved?: DeskData): RationDesk {
   }
 
   function getStock(): Record<Item, number> {
-    return { flour: 0, rice: 0, sugar: 0, oil: 0, daal: 0 };
+    return { ...data.stock };
   }
 
-  function addStock(): Result {
-    return { ok: false, error: "Stock management is not available in this feature." };
+  function addStock(item: string, quantity: number): Result {
+    if (!ITEMS.includes(item as Item)) {
+      return { ok: false, error: "Select one of the five stock items." };
+    }
+
+    if (
+      typeof quantity !== "number" ||
+      !Number.isFinite(quantity) ||
+      !Number.isInteger(quantity) ||
+      quantity <= 0
+    ) {
+      return { ok: false, error: "Stock quantity must be a whole number above 0." };
+    }
+
+    const stockItem = item as Item;
+    const currentQuantity = data.stock[stockItem];
+    if (currentQuantity + quantity < 0) {
+      return { ok: false, error: "Stock cannot go below 0." };
+    }
+
+    data = {
+      ...data,
+      stock: {
+        ...data.stock,
+        [stockItem]: currentQuantity + quantity,
+      },
+    };
+    return { ok: true };
   }
 
   function getLowStockItems(): Item[] {

@@ -3,16 +3,25 @@
 import { useState } from "react";
 import {
   AREAS,
+  ITEMS,
   createRationDesk,
   maskCnic,
   type DeskData,
   type Family,
   type FamilyInput,
+  type Item,
   type RationDesk,
   type Status,
 } from "../lib/ration-desk";
 
 const STORAGE_KEY = "ration-desk-families";
+const STOCK_UNITS: Record<Item, string> = {
+  flour: "kg",
+  rice: "kg",
+  sugar: "kg",
+  oil: "litres",
+  daal: "kg",
+};
 
 function readSavedDesk(): DeskData | undefined {
   if (typeof window === "undefined") {
@@ -43,7 +52,7 @@ function statusLabel(status: Status): string {
 }
 
 export default function Home() {
-  const [desk, setDesk] = useState<RationDesk>(() =>
+  const [desk] = useState<RationDesk>(() =>
     createRationDesk(readSavedDesk()),
   );
   const [families, setFamilies] = useState<Family[]>(() => {
@@ -68,6 +77,38 @@ export default function Home() {
   const [area, setArea] = useState("");
   const [members, setMembers] = useState("");
   const [income, setIncome] = useState("");
+  const [stock, setStock] = useState<Record<Item, number>>(() => desk.getStock());
+  const [stockItem, setStockItem] = useState<Item | "">("");
+  const [stockQuantity, setStockQuantity] = useState("");
+
+  function refreshStock(currentDesk: RationDesk) {
+    setStock(currentDesk.getStock());
+  }
+
+  function handleAddStock(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (stockItem === "") {
+      setMessage("Select a stock item.");
+      setMessageType("error");
+      return;
+    }
+
+    const quantity = Number(stockQuantity);
+    const result = desk.addStock(stockItem, quantity);
+    if (!result.ok) {
+      setMessage(result.error);
+      setMessageType("error");
+      return;
+    }
+
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(desk.getData()));
+    refreshStock(desk);
+    setMessage(`${stockItem} stock updated successfully.`);
+    setMessageType("success");
+    setStockItem("");
+    setStockQuantity("");
+  }
 
   function refreshFamilies(currentDesk: RationDesk) {
     const data = currentDesk.getData();
@@ -208,6 +249,55 @@ export default function Home() {
             {message}
           </p>
         )}
+      </section>
+
+      <section aria-labelledby="stock-heading">
+        <h2 id="stock-heading">Stock</h2>
+        <form onSubmit={handleAddStock} noValidate>
+          <div className="form-grid">
+            <label>
+              Stock item
+              <select
+                value={stockItem}
+                onChange={(event) =>
+                  setStockItem(event.target.value as Item | "")
+                }
+                required
+              >
+                <option value="">Select an item</option>
+                {ITEMS.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Quantity
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={stockQuantity}
+                onChange={(event) => setStockQuantity(event.target.value)}
+                required
+              />
+            </label>
+          </div>
+          <button type="submit">Add stock</button>
+        </form>
+
+        <ul className="stock-list" aria-label="Current stock">
+          {ITEMS.map((item) => (
+            <li key={item}>
+              <strong>{item}</strong>
+              <span>
+                {stock[item]} {STOCK_UNITS[item]}
+              </span>
+            </li>
+          ))}
+        </ul>
       </section>
 
       {families.length > 0 && (

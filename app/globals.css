@@ -66,6 +66,24 @@ button:focus {
   padding: 0;
 }
 
+.stock-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.stock-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #9ca3af;
+  border-radius: 4px;
+  text-transform: capitalize;
+}
+
 .family-list li {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
