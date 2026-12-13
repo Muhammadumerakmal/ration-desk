@@ -1,4 +1,17 @@
 import { createNeonAuth, type NeonAuth } from "@neon/auth/next/server";
+import {
+  can,
+  parseAdminEmails,
+  parseSupervisorEmails,
+  resolveRole,
+  type Permission,
+  type Role,
+} from "./roles";
+import {
+  ensureAppUserDatabase,
+  getAppUserDatabase,
+  type AppUser,
+} from "../database";
 
 let instance: NeonAuth | undefined;
 
@@ -23,4 +36,92 @@ export function getAuth(): NeonAuth {
     });
   }
   return instance;
+}
+
+/** The signed-in person with their saved app role. */
+export type SessionUser = {
+  email: string;
+  name: string;
+  role: Role;
+  status: "active" | "deactivated";
+};
+
+export type SessionOutcome =
+  | { ok: true; user: SessionUser }
+  | { ok: false; status: 401 | 403; error: string };
+
+/**
+ * Reads the session, then the saved user row. The first sight of an email
+ * seeds its role from ADMIN_EMAILS / SUPERVISOR_EMAILS; a saved row always
+ * wins afterwards. A deactivated account is refused even with a valid
+ * session. Database failures are thrown so the route answers 500.
+ */
+export async function getSessionUser(): Promise<SessionOutcome> {
+  const { data: session } = await getAuth().getSession();
+  const authUser = session?.user;
+  if (
+    !authUser ||
+    typeof authUser.email !== "string" ||
+    authUser.email.length === 0
+  ) {
+    return { ok: false, status: 401, error: "Sign in is required." };
+  }
+
+  const email = authUser.email.toLowerCase();
+  const name =
+    typeof authUser.name === "string" && authUser.name.trim().length > 0
+      ? authUser.name.trim()
+      : authUser.email;
+
+  let appUser: AppUser | null = await getAppUserDatabase(email);
+  if (!appUser) {
+    const seededRole = resolveRole(
+      email,
+      parseSupervisorEmails(process.env.SUPERVISOR_EMAILS),
+      parseAdminEmails(process.env.ADMIN_EMAILS),
+    );
+    appUser = await ensureAppUserDatabase(email, name, seededRole);
+  }
+
+  if (appUser.status !== "active") {
+    return {
+      ok: false,
+      status: 403,
+      error: "This account has been deactivated. Ask an administrator to reactivate it.",
+    };
+  }
+
+  return {
+    ok: true,
+    user: { email, name, role: appUser.role, status: appUser.status },
+  };
+}
+
+/**
+ * The single server gate: session, then permission. Returns either the
+ * signed-in user or a ready 401/403 response. Hiding UI is never security.
+ */
+export async function requirePermission(permission: Permission): Promise<
+  { ok: true; user: SessionUser } | { ok: false; response: Response }
+> {
+  const outcome = await getSessionUser();
+  if (!outcome.ok) {
+    return {
+      ok: false,
+      response: Response.json(
+        { ok: false, error: outcome.error },
+        { status: outcome.status },
+      ),
+    };
+  }
+  if (!can(outcome.user.role, permission)) {
+    return {
+      ok: false,
+      response: Response.json(
+        { ok: false, error: "Your role does not allow this action." },
+        { status: 403 },
+      ),
+    };
+  }
+  return { ok: true, user: outcome.user };
 }

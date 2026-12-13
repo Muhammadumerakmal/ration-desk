@@ -3,12 +3,17 @@ import {
   AREAS,
   ITEMS,
   createRationDesk,
+  prepareDistribution,
+  approveDistribution,
+  rejectDistribution,
   type Area,
   type DeskData,
+  type DistributionStatus,
   type Family,
   type FamilyInput,
   type Item,
 } from "./ration-desk";
+import { parseAdminEmails } from "./auth/roles";
 
 type SavedData = {
   families: Family[];
@@ -18,6 +23,10 @@ type SavedData = {
     date: string;
     slip: string;
     package: Record<Item, number>;
+    status: DistributionStatus;
+    preparedBy?: string;
+    reviewedBy?: string;
+    rejectReason?: string;
   }>;
 };
 
@@ -97,15 +106,92 @@ export async function ensureDatabase() {
   `;
 
   await sql`
-    CREATE UNIQUE INDEX IF NOT EXISTS distributions_cnic_month_unique
-    ON distributions (cnic, month)
-  `;
-
-  await sql`
     INSERT INTO stock (item, quantity)
     VALUES ('flour', 0), ('rice', 0), ('sugar', 0), ('oil', 0), ('daal', 0)
     ON CONFLICT (item) DO NOTHING
   `;
+
+  await sql`
+    ALTER TABLE distributions
+    ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'approved'
+  `;
+
+  await sql`
+    ALTER TABLE distributions
+    ADD COLUMN IF NOT EXISTS prepared_by text
+  `;
+
+  await sql`
+    ALTER TABLE distributions
+    ADD COLUMN IF NOT EXISTS reviewed_by text
+  `;
+
+  await sql`
+    ALTER TABLE distributions
+    ADD COLUMN IF NOT EXISTS reject_reason text
+  `;
+
+  // A rejected distribution must not keep the family's month slot,
+  // so the unique index only covers prepared and approved records.
+  // The swap runs once: only when the index is missing or still full.
+  const indexRows = (await sql`
+    SELECT indexdef FROM pg_indexes
+    WHERE indexname = 'distributions_cnic_month_unique'
+      AND tablename = 'distributions'
+  `) as Array<{ indexdef: string }>;
+  if (indexRows.length === 0) {
+    await sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS distributions_cnic_month_unique
+      ON distributions (cnic, month)
+      WHERE status <> 'rejected'
+    `;
+  } else if (!indexRows[0].indexdef.includes("WHERE")) {
+    await sql`DROP INDEX IF EXISTS distributions_cnic_month_unique`;
+    await sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS distributions_cnic_month_unique
+      ON distributions (cnic, month)
+      WHERE status <> 'rejected'
+    `;
+  }
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_users (
+      email text PRIMARY KEY,
+      name text NOT NULL,
+      role text NOT NULL DEFAULT 'volunteer',
+      status text NOT NULL DEFAULT 'active',
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      at timestamptz NOT NULL DEFAULT now(),
+      actor text NOT NULL,
+      action text NOT NULL,
+      target text NOT NULL,
+      detail text
+    )
+  `;
+
+  // Seed Better Auth admin for ADMIN_EMAILS so the admin API (create user)
+  // accepts this account. Non-fatal if the auth schema is not writable.
+  const adminEmails = parseAdminEmails(process.env.ADMIN_EMAILS);
+  for (const email of adminEmails) {
+    try {
+      await sql`
+        UPDATE neon_auth."user"
+        SET role = 'admin'
+        WHERE lower(email) = ${email} AND role IS DISTINCT FROM 'admin'
+      `;
+    } catch {
+      console.warn(
+        `Could not set auth admin role for ${email}; user creation may be refused.`,
+      );
+    }
+  }
 }
 
 export async function loadDatabaseState(): Promise<DeskData> {
@@ -132,7 +218,15 @@ export async function loadDatabaseState(): Promise<DeskData> {
   ` as Array<{ item: Item; quantity: number }>;
 
   const distributionRows = await sql`
-    SELECT cnic, distribution_date::text AS date, slip, package
+    SELECT
+      cnic,
+      distribution_date::text AS date,
+      slip,
+      package,
+      status,
+      prepared_by,
+      reviewed_by,
+      reject_reason
     FROM distributions
     ORDER BY distribution_date, id
   ` as Array<{
@@ -140,6 +234,10 @@ export async function loadDatabaseState(): Promise<DeskData> {
     date: string;
     slip: string;
     package: Record<Item, number>;
+    status: DistributionStatus | null;
+    prepared_by: string | null;
+    reviewed_by: string | null;
+    reject_reason: string | null;
   }>;
 
   const stock: Record<Item, number> = {
@@ -172,12 +270,28 @@ export async function loadDatabaseState(): Promise<DeskData> {
       return family;
     }),
     stock,
-    distributions: distributionRows.map((row) => ({
-      cnic: row.cnic,
-      date: row.date,
-      slip: row.slip,
-      package: row.package,
-    })),
+    distributions: distributionRows.map((row) => {
+      const record: SavedData["distributions"][number] = {
+        cnic: row.cnic,
+        date: row.date,
+        slip: row.slip,
+        package: row.package,
+        status:
+          row.status === "prepared" || row.status === "rejected"
+            ? row.status
+            : "approved",
+      };
+      if (typeof row.prepared_by === "string" && row.prepared_by.length > 0) {
+        record.preparedBy = row.prepared_by;
+      }
+      if (typeof row.reviewed_by === "string" && row.reviewed_by.length > 0) {
+        record.reviewedBy = row.reviewed_by;
+      }
+      if (typeof row.reject_reason === "string" && row.reject_reason.length > 0) {
+        record.rejectReason = row.reject_reason;
+      }
+      return record;
+    }),
   };
 
   return saved;
@@ -233,13 +347,27 @@ export async function importDatabaseState(saved: DeskData) {
 
   for (const record of savedState.distributions) {
     queries.push(sql`
-      INSERT INTO distributions (cnic, distribution_date, slip, month, package)
+      INSERT INTO distributions (
+        cnic,
+        distribution_date,
+        slip,
+        month,
+        package,
+        status,
+        prepared_by,
+        reviewed_by,
+        reject_reason
+      )
       VALUES (
         ${record.cnic},
         ${record.date}::date,
         ${record.slip},
         ${record.date.slice(0, 7)},
-        ${JSON.stringify(record.package)}::jsonb
+        ${JSON.stringify(record.package)}::jsonb,
+        ${record.status},
+        ${record.preparedBy ?? null},
+        ${record.reviewedBy ?? null},
+        ${record.rejectReason ?? null}
       )
     `);
   }
@@ -358,4 +486,404 @@ export async function approveFamilyDatabase(cnic: string, approvedBy: string) {
 
   const data = await loadDatabaseState();
   return { ok: true as const, status: result.status, data };
+}
+
+export type AppUser = {
+  email: string;
+  name: string;
+  role: "admin" | "supervisor" | "volunteer";
+  status: "active" | "deactivated";
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AuditEntry = {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  detail: string | null;
+};
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "23505"
+  );
+}
+
+function toAppUser(row: {
+  email: string;
+  name: string;
+  role: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}): AppUser {
+  return {
+    email: row.email,
+    name: row.name,
+    role: row.role === "admin" || row.role === "supervisor" ? row.role : "volunteer",
+    status: row.status === "active" ? "active" : "deactivated",
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** One saved user row, or null when the email has never been seen. */
+export async function getAppUserDatabase(email: string): Promise<AppUser | null> {
+  await ensureDatabase();
+  const sql = getSql();
+  const rows = await sql`
+    SELECT       email,
+      name,
+      role,
+      status,
+      created_at::text AS created_at,
+      updated_at::text AS updated_at
+    FROM app_users
+    WHERE email = ${email.toLowerCase()}
+  ` as Array<{
+    email: string;
+    name: string;
+    role: string;
+    status: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  return rows.length > 0 ? toAppUser(rows[0]) : null;
+}
+
+/**
+ * First sight of an email: save the seeded role once. A saved row always
+ * wins afterwards, so environment lists only seed the first lookup.
+ */
+export async function ensureAppUserDatabase(
+  email: string,
+  name: string,
+  role: AppUser["role"],
+): Promise<AppUser> {
+  await ensureDatabase();
+  const sql = getSql();
+  const cleanEmail = email.toLowerCase();
+  await sql`
+    INSERT INTO app_users (email, name, role)
+    VALUES (${cleanEmail}, ${name}, ${role})
+    ON CONFLICT (email) DO NOTHING
+  `;
+  const row = await getAppUserDatabase(cleanEmail);
+  if (!row) {
+    throw new Error("The account could not be loaded.");
+  }
+  return row;
+}
+
+/** Every saved user, newest first. */
+export async function listUsersDatabase(): Promise<AppUser[]> {
+  await ensureDatabase();
+  const sql = getSql();
+  const rows = await sql`
+    SELECT       email,
+      name,
+      role,
+      status,
+      created_at::text AS created_at,
+      updated_at::text AS updated_at
+    FROM app_users
+    ORDER BY created_at DESC, email
+  ` as Array<{
+    email: string;
+    name: string;
+    role: string;
+    status: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  return rows.map(toAppUser);
+}
+
+/** Saves a new app user (the auth account is created separately). */
+export async function createAppUserDatabase(input: {
+  email: string;
+  name: string;
+  role: AppUser["role"];
+}): Promise<AppUser> {
+  await ensureDatabase();
+  const sql = getSql();
+  const rows = await sql`
+    INSERT INTO app_users (email, name, role)
+    VALUES (${input.email.toLowerCase()}, ${input.name}, ${input.role})
+    RETURNING       email,
+      name,
+      role,
+      status,
+      created_at::text AS created_at,
+      updated_at::text AS updated_at
+  ` as Array<{
+    email: string;
+    name: string;
+    role: string;
+    status: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  if (rows.length === 0) {
+    throw new Error("The account could not be created.");
+  }
+  return toAppUser(rows[0]);
+}
+
+/** Changes a saved user's role. */
+export async function setAppUserRoleDatabase(
+  email: string,
+  role: AppUser["role"],
+): Promise<AppUser | null> {
+  await ensureDatabase();
+  const sql = getSql();
+  const rows = await sql`
+    UPDATE app_users
+    SET role = ${role}, updated_at = now()
+    WHERE email = ${email.toLowerCase()}
+    RETURNING       email,
+      name,
+      role,
+      status,
+      created_at::text AS created_at,
+      updated_at::text AS updated_at
+  ` as Array<{
+    email: string;
+    name: string;
+    role: string;
+    status: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  return rows.length > 0 ? toAppUser(rows[0]) : null;
+}
+
+/** Activates or deactivates a saved user. */
+export async function setAppUserStatusDatabase(
+  email: string,
+  status: AppUser["status"],
+): Promise<AppUser | null> {
+  await ensureDatabase();
+  const sql = getSql();
+  const rows = await sql`
+    UPDATE app_users
+    SET status = ${status}, updated_at = now()
+    WHERE email = ${email.toLowerCase()}
+    RETURNING       email,
+      name,
+      role,
+      status,
+      created_at::text AS created_at,
+      updated_at::text AS updated_at
+  ` as Array<{
+    email: string;
+    name: string;
+    role: string;
+    status: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  return rows.length > 0 ? toAppUser(rows[0]) : null;
+}
+
+/** Appends one audit entry. Nothing is ever edited or deleted here. */
+export async function writeAuditDatabase(
+  actor: string,
+  action: string,
+  target: string,
+  detail?: string,
+): Promise<void> {
+  await ensureDatabase();
+  const sql = getSql();
+  await sql`
+    INSERT INTO audit_logs (actor, action, target, detail)
+    VALUES (${actor}, ${action}, ${target}, ${detail ?? null})
+  `;
+}
+
+/** The audit log, newest first. */
+export async function listAuditDatabase(limit = 200): Promise<AuditEntry[]> {
+  await ensureDatabase();
+  const sql = getSql();
+  const rows = await sql`
+    SELECT id, at::text AS at, actor, action, target, detail
+    FROM audit_logs
+    ORDER BY id DESC
+    LIMIT ${limit}
+  ` as Array<{
+    id: number;
+    at: string;
+    actor: string;
+    action: string;
+    target: string;
+    detail: string | null;
+  }>;
+  return rows;
+}
+
+/**
+ * Prepares a distribution in the database: validated by the pure rules,
+ * stored with status `prepared`, no stock change. A concurrent duplicate
+ * is refused by the partial unique index.
+ */
+export async function prepareDistributionDatabase(
+  cnic: string,
+  date: string,
+  preparedBy: string,
+) {
+  await ensureDatabase();
+  const saved = await loadDatabaseState();
+  const result = prepareDistribution(saved, cnic, date, preparedBy);
+  if (!result.ok) {
+    return result;
+  }
+
+  const sql = getSql();
+  try {
+    await sql`
+      INSERT INTO distributions (
+        cnic, distribution_date, slip, month, package, status, prepared_by
+      )
+      VALUES (
+        ${cnic},
+        ${date}::date,
+        ${result.slip},
+        ${date.slice(0, 7)},
+        ${JSON.stringify(result.package)}::jsonb,
+        'prepared',
+        ${preparedBy.trim()}
+      )
+    `;
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      return {
+        ok: false as const,
+        error: "This family already received ration this month.",
+      };
+    }
+    throw error;
+  }
+
+  const data = await loadDatabaseState();
+  return {
+    ok: true as const,
+    status: result.status,
+    slip: result.slip,
+    package: result.package,
+    data,
+  };
+}
+
+/**
+ * Approves a prepared distribution atomically: the claim and the stock
+ * deduction run in one statement, guarded by the prepared status and the
+ * current stock, so a refusal never changes anything.
+ */
+export async function approveDistributionDatabase(
+  cnic: string,
+  date: string,
+  reviewedBy: string,
+) {
+  await ensureDatabase();
+  const saved = await loadDatabaseState();
+  const check = approveDistribution(saved, cnic, date, reviewedBy);
+  if (!check.ok) {
+    return check;
+  }
+
+  const sql = getSql();
+  const rows = await sql`
+    WITH claimed AS (
+      UPDATE distributions
+      SET status = 'approved', reviewed_by = ${reviewedBy.trim()}
+      WHERE cnic = ${cnic}
+        AND distribution_date = ${date}::date
+        AND status = 'prepared'
+        AND NOT EXISTS (
+          SELECT 1 FROM stock s
+          WHERE s.quantity < (distributions.package->>s.item)::int
+        )
+      RETURNING package
+    ),
+    deducted AS (
+      UPDATE stock
+      SET quantity = quantity - (claimed.package->>stock.item)::int
+      FROM claimed
+      WHERE stock.quantity >= (claimed.package->>stock.item)::int
+      RETURNING stock.item
+    )
+    SELECT
+      (SELECT count(*) FROM claimed) AS claimed,
+      (SELECT count(*) FROM deducted) AS deducted
+  ` as Array<{ claimed: number | string; deducted: number | string }>;
+
+  const claimed = Number(rows[0]?.claimed ?? 0);
+  if (claimed === 0) {
+    const fresh = await loadDatabaseState();
+    const retry = approveDistribution(fresh, cnic, date, reviewedBy);
+    if (!retry.ok) {
+      return retry;
+    }
+    return {
+      ok: false as const,
+      error: "Could not approve this distribution. Please try again.",
+    };
+  }
+
+  const data = await loadDatabaseState();
+  return {
+    ok: true as const,
+    status: check.status,
+    slip: check.slip,
+    package: check.package,
+    data,
+  };
+}
+
+/** Rejects a prepared distribution: one statement, no stock change. */
+export async function rejectDistributionDatabase(
+  cnic: string,
+  date: string,
+  reviewedBy: string,
+  reason: string,
+) {
+  await ensureDatabase();
+  const saved = await loadDatabaseState();
+  const check = rejectDistribution(saved, cnic, date, reviewedBy, reason);
+  if (!check.ok) {
+    return check;
+  }
+
+  const sql = getSql();
+  const rows = await sql`
+    UPDATE distributions
+    SET status = 'rejected',
+        reviewed_by = ${reviewedBy.trim()},
+        reject_reason = ${reason.trim()}
+    WHERE cnic = ${cnic}
+      AND distribution_date = ${date}::date
+      AND status = 'prepared'
+    RETURNING id
+  ` as Array<{ id: number }>;
+
+  if (rows.length === 0) {
+    const fresh = await loadDatabaseState();
+    const retry = rejectDistribution(fresh, cnic, date, reviewedBy, reason);
+    if (!retry.ok) {
+      return retry;
+    }
+    return {
+      ok: false as const,
+      error: "Could not reject this distribution. Please try again.",
+    };
+  }
+
+  const data = await loadDatabaseState();
+  return { ok: true as const, status: check.status, data };
 }

@@ -89,7 +89,8 @@ them. This protects the desk without relying on hidden buttons.
 ## 6. Not included
 
 - Password reset, email verification letters, roles editing UI.
-- Extra roles beyond supervisor and volunteer.
+- Extra roles beyond supervisor and volunteer (added later by
+  specs/07-rbac; rules L1–L7 below stay true and unchanged).
 - Changing or deleting families.
 - The Vercel production trusted domain (added when a live URL exists).
 
@@ -103,3 +104,6 @@ them. This protects the desk without relying on hidden buttons.
 ## 8. Change log
 
 - v1 (2026-12-12): first version, from the Level 3 assignment card.
+- v2 (2026-12-13): compatibility note only — specs/07-rbac extends the role
+  system to three roles (admin/supervisor/volunteer). Rules L1–L7 and their
+  acceptance criteria are unchanged and their tests must keep passing.

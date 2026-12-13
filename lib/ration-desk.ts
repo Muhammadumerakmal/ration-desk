@@ -58,6 +58,31 @@ export type MonthlyReport = {
 /** All saved data. The page saves this (for example in localStorage) and gives it back next time. */
 export type DeskData = unknown;
 
+/**
+ * Where a distribution is in the prepare/approve workflow.
+ * `prepared` waits for a supervisor, `approved` has left the shelf,
+ * `rejected` was refused (it does not block a retry that month).
+ */
+export type DistributionStatus = "prepared" | "approved" | "rejected";
+
+/** One ration hand-out: either waiting, done or refused. */
+export type DistributionRecord = {
+  cnic: string;
+  date: string;
+  slip: string;
+  package: Record<Item, number>;
+  status: DistributionStatus;
+  preparedBy?: string;
+  reviewedBy?: string;
+  rejectReason?: string;
+};
+
+type SavedDeskData = {
+  families: Family[];
+  stock: Record<Item, number>;
+  distributions: DistributionRecord[];
+};
+
 export type RationDesk = {
   registerFamily(input: FamilyInput): Result<{ status: Status }>;
   getFamily(cnic: string): Family | undefined;
@@ -83,19 +108,6 @@ export function maskCnic(cnic: string): string {
  * Each desk keeps its own data: two desks never share families, stock or slips.
  */
 export function createRationDesk(saved?: DeskData): RationDesk {
-  type DistributionRecord = {
-    cnic: string;
-    date: string;
-    slip: string;
-    package: Record<Item, number>;
-  };
-
-  type SavedDeskData = {
-    families: Family[];
-    stock: Record<Item, number>;
-    distributions: DistributionRecord[];
-  };
-
   function readSavedData(value: DeskData): SavedDeskData {
     if (typeof value !== "object" || value === null) {
       return {
@@ -177,7 +189,12 @@ export function createRationDesk(saved?: DeskData): RationDesk {
         if (typeof item !== "object" || item === null) {
           continue;
         }
-        const record = item as Partial<DistributionRecord>;
+        const record = item as Partial<DistributionRecord> & {
+          status?: unknown;
+          preparedBy?: unknown;
+          reviewedBy?: unknown;
+          rejectReason?: unknown;
+        };
         if (
           typeof record.cnic === "string" &&
           typeof record.date === "string" &&
@@ -185,6 +202,23 @@ export function createRationDesk(saved?: DeskData): RationDesk {
           typeof record.package === "object" &&
           record.package !== null
         ) {
+          const recordCnic = record.cnic;
+          const recordDate = record.date;
+          const recordSlip = record.slip;
+          const recordStatus: DistributionStatus =
+            record.status === "prepared" ||
+            record.status === "approved" ||
+            record.status === "rejected"
+              ? record.status
+              : "approved";
+          const recordPreparedBy =
+            typeof record.preparedBy === "string" ? record.preparedBy : undefined;
+          const recordReviewedBy =
+            typeof record.reviewedBy === "string" ? record.reviewedBy : undefined;
+          const recordRejectReason =
+            typeof record.rejectReason === "string"
+              ? record.rejectReason
+              : undefined;
           const savedPackage = record.package as Partial<Record<Item, number>>;
           let packageValid = true;
           const packageRecord: Record<Item, number> = {
@@ -208,12 +242,23 @@ export function createRationDesk(saved?: DeskData): RationDesk {
             packageRecord[itemName] = quantity;
           }
           if (packageValid) {
-            distributions.push({
-              cnic: record.cnic,
-              date: record.date,
-              slip: record.slip,
+            const record: DistributionRecord = {
+              cnic: recordCnic,
+              date: recordDate,
+              slip: recordSlip,
               package: packageRecord,
-            });
+              status: recordStatus,
+            };
+            if (typeof recordPreparedBy === "string" && recordPreparedBy.length > 0) {
+              record.preparedBy = recordPreparedBy;
+            }
+            if (typeof recordReviewedBy === "string" && recordReviewedBy.length > 0) {
+              record.reviewedBy = recordReviewedBy;
+            }
+            if (typeof recordRejectReason === "string" && recordRejectReason.length > 0) {
+              record.rejectReason = recordRejectReason;
+            }
+            distributions.push(record);
           }
         }
       }
@@ -422,7 +467,10 @@ export function createRationDesk(saved?: DeskData): RationDesk {
 
     const month = date.slice(0, 7);
     const alreadyDistributed = data.distributions.some(
-      (record) => record.cnic === cnic && record.date.slice(0, 7) === month,
+      (record) =>
+        record.cnic === cnic &&
+        record.date.slice(0, 7) === month &&
+        record.status !== "rejected",
     );
     if (alreadyDistributed) {
       return { ok: false, error: "This family already received ration this month." };
@@ -451,6 +499,7 @@ export function createRationDesk(saved?: DeskData): RationDesk {
       date,
       slip,
       package: { ...packageRecord },
+      status: "approved",
     };
 
     data = {
@@ -491,7 +540,8 @@ export function createRationDesk(saved?: DeskData): RationDesk {
 
     const servedCnicSet = new Set<string>();
     const distributionsInMonth = data.distributions.filter(
-      (record) => record.date.slice(0, 7) === month,
+      (record) =>
+        record.date.slice(0, 7) === month && record.status === "approved",
     );
 
     for (const record of distributionsInMonth) {
@@ -536,5 +586,215 @@ export function createRationDesk(saved?: DeskData): RationDesk {
     distribute,
     getMonthlyReport,
     getData,
+  };
+}
+
+/**
+ * Prepare a distribution (level 4 workflow): the family is checked and a
+ * slip is assigned, but no stock moves yet. A supervisor approves or
+ * rejects the prepared record later. Rejected attempts do not block a
+ * retry in the same month.
+ */
+export function prepareDistribution(
+  data: DeskData,
+  cnic: string,
+  date: string,
+  preparedBy: string,
+): Result<{
+  status: "prepared";
+  slip: string;
+  package: Record<Item, number>;
+  data: DeskData;
+}> {
+  if (typeof cnic !== "string" || !/^\d{5}-\d{7}-\d$/.test(cnic)) {
+    return { ok: false, error: "CNIC must look like 42101-1234567-1." };
+  }
+
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return { ok: false, error: "Distribution date must look like 2026-12-14." };
+  }
+
+  if (typeof preparedBy !== "string" || preparedBy.trim().length === 0) {
+    return { ok: false, error: "Prepared by name is required." };
+  }
+
+  const state = createRationDesk(data).getData() as SavedDeskData;
+  const family = state.families.find((item) => item.cnic === cnic);
+  if (!family) {
+    return { ok: false, error: "This CNIC is not registered." };
+  }
+  if (family.status === "review") {
+    return { ok: false, error: "This family needs supervisor review." };
+  }
+  if (family.status === "not_eligible") {
+    return { ok: false, error: "This family is not eligible for ration." };
+  }
+
+  const month = date.slice(0, 7);
+  const alreadyDistributed = state.distributions.some(
+    (record) =>
+      record.cnic === cnic &&
+      record.date.slice(0, 7) === month &&
+      record.status !== "rejected",
+  );
+  if (alreadyDistributed) {
+    return { ok: false, error: "This family already received ration this month." };
+  }
+
+  const packageRecord =
+    family.members >= 5 ? { ...LARGE_PACKAGE } : { ...SMALL_PACKAGE };
+  const slip = `SLIP-${state.distributions.length + 1}`;
+  const record: DistributionRecord = {
+    cnic,
+    date,
+    slip,
+    package: { ...packageRecord },
+    status: "prepared",
+    preparedBy: preparedBy.trim(),
+  };
+
+  return {
+    ok: true,
+    status: "prepared",
+    slip,
+    package: { ...packageRecord },
+    data: {
+      ...state,
+      distributions: [...state.distributions, record],
+    },
+  };
+}
+
+/**
+ * Approve a prepared distribution: every package item is checked against
+ * the stock first, then the stock is reduced and the reviewer is kept.
+ * Short stock refuses and changes nothing.
+ */
+export function approveDistribution(
+  data: DeskData,
+  cnic: string,
+  date: string,
+  reviewedBy: string,
+): Result<{
+  status: "approved";
+  slip: string;
+  package: Record<Item, number>;
+  data: DeskData;
+}> {
+  if (typeof cnic !== "string" || !/^\d{5}-\d{7}-\d$/.test(cnic)) {
+    return { ok: false, error: "CNIC must look like 42101-1234567-1." };
+  }
+
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return { ok: false, error: "Distribution date must look like 2026-12-14." };
+  }
+
+  if (typeof reviewedBy !== "string" || reviewedBy.trim().length === 0) {
+    return { ok: false, error: "Reviewer name is required." };
+  }
+
+  const state = createRationDesk(data).getData() as SavedDeskData;
+  const record = state.distributions.find(
+    (item) =>
+      item.cnic === cnic && item.date === date && item.status === "prepared",
+  );
+  if (!record) {
+    return {
+      ok: false,
+      error: "There is no prepared distribution to approve for this family on that date.",
+    };
+  }
+
+  const family = state.families.find((item) => item.cnic === cnic);
+  if (!family) {
+    return { ok: false, error: "This CNIC is not registered." };
+  }
+  if (family.status === "review") {
+    return { ok: false, error: "This family needs supervisor review." };
+  }
+  if (family.status === "not_eligible") {
+    return { ok: false, error: "This family is not eligible for ration." };
+  }
+
+  for (const item of ITEMS) {
+    if (state.stock[item] < record.package[item]) {
+      return { ok: false, error: `Insufficient stock for ${item}.` };
+    }
+  }
+
+  const reducedStock: Record<Item, number> = { ...state.stock };
+  for (const item of ITEMS) {
+    reducedStock[item] -= record.package[item];
+  }
+
+  const distributions = state.distributions.map((item) =>
+    item === record
+      ? { ...item, status: "approved" as const, reviewedBy: reviewedBy.trim() }
+      : item,
+  );
+
+  return {
+    ok: true,
+    status: "approved",
+    slip: record.slip,
+    package: { ...record.package },
+    data: { ...state, stock: reducedStock, distributions },
+  };
+}
+
+/**
+ * Reject a prepared distribution with a reason: the record is refused but
+ * no stock moves and the family may prepare again in the same month.
+ */
+export function rejectDistribution(
+  data: DeskData,
+  cnic: string,
+  date: string,
+  reviewedBy: string,
+  reason: string,
+): Result<{ status: "rejected"; data: DeskData }> {
+  if (typeof cnic !== "string" || !/^\d{5}-\d{7}-\d$/.test(cnic)) {
+    return { ok: false, error: "CNIC must look like 42101-1234567-1." };
+  }
+
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return { ok: false, error: "Distribution date must look like 2026-12-14." };
+  }
+
+  if (typeof reviewedBy !== "string" || reviewedBy.trim().length === 0) {
+    return { ok: false, error: "Reviewer name is required." };
+  }
+
+  if (typeof reason !== "string" || reason.trim().length === 0) {
+    return { ok: false, error: "Rejection reason is required." };
+  }
+
+  const state = createRationDesk(data).getData() as SavedDeskData;
+  const record = state.distributions.find(
+    (item) =>
+      item.cnic === cnic && item.date === date && item.status === "prepared",
+  );
+  if (!record) {
+    return {
+      ok: false,
+      error: "There is no prepared distribution to reject for this family on that date.",
+    };
+  }
+
+  const distributions = state.distributions.map((item) =>
+    item === record
+      ? {
+          ...item,
+          status: "rejected" as const,
+          reviewedBy: reviewedBy.trim(),
+          rejectReason: reason.trim(),
+        }
+      : item,
+  );
+
+  return {
+    ok: true,
+    status: "rejected",
+    data: { ...state, distributions },
   };
 }

@@ -101,6 +101,23 @@ The lead's tests use these. They are written in `lib/ration-desk.ts`.
   `parseSupervisorEmails(raw)`, `canApprove(email, supervisors)` and
   `getRole(email, supervisors)`. Supervisor emails come from the
   `SUPERVISOR_EMAILS` environment variable.
+- `can(role, permission)` — level 4 (07-rbac): the single permission matrix
+  for `admin`, `supervisor` and `volunteer`. admin can do everything
+  supervisor can, supervisor everything volunteer can.
+- `parseAdminEmails(raw)` and `resolveRole(email, supervisors, admins)` —
+  level 4: admin emails come from `ADMIN_EMAILS`; a saved user role always
+  wins over both environment lists.
+- `prepareDistribution(data, cnic, date, preparedBy)` — level 4: records a
+  prepared distribution with a slip and no stock change; refuses ineligible
+  families and a second distribution in the same month (rejected attempts do
+  not block a retry).
+- `approveDistribution(data, cnic, date, reviewedBy)` — level 4: only a
+  prepared record becomes approved, after every package item is checked;
+  stock is then reduced and the reviewer is kept. Short stock refuses and
+  changes nothing.
+- `rejectDistribution(data, cnic, date, reviewedBy, reason)` — level 4:
+  only a prepared record becomes rejected with a reason; stock is unchanged
+  and the family may prepare again that month.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
