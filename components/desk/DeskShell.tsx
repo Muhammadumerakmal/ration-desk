@@ -20,22 +20,22 @@ type NavItem = {
 };
 
 const NAV_ITEMS: NavItem[] = [
-  { href: "/", label: "Overview", allowed: () => true },
-  { href: "/families", label: "Families", allowed: () => true },
-  { href: "/stock", label: "Stock", allowed: () => true },
-  { href: "/distribute", label: "Distributions", allowed: () => true },
+  { href: "/desk", label: "Overview", allowed: () => true },
+  { href: "/desk/families", label: "Families", allowed: () => true },
+  { href: "/desk/stock", label: "Stock", allowed: () => true },
+  { href: "/desk/distribute", label: "Distributions", allowed: () => true },
   {
-    href: "/report",
+    href: "/desk/report",
     label: "Reports",
     allowed: (role) => can(role, "report.view"),
   },
   {
-    href: "/admin/users",
+    href: "/desk/admin/users",
     label: "Users",
     allowed: (role) => can(role, "user.manage"),
   },
   {
-    href: "/admin/audit",
+    href: "/desk/admin/audit",
     label: "Audit log",
     allowed: (role) => can(role, "audit.view"),
   },
@@ -83,8 +83,8 @@ export default function DeskShell({
             <ul>
               {navItems.map((item) => {
                 const active =
-                  item.href === "/"
-                    ? pathname === "/"
+                  item.href === "/desk"
+                    ? pathname === "/desk"
                     : pathname.startsWith(item.href);
                 return (
                   <li key={item.href}>

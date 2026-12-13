@@ -4,6 +4,7 @@ import { useState } from "react";
 import { maskCnic, type DistributionRecord } from "../../lib/ration-desk";
 import { can } from "../../lib/auth/roles";
 import { useDesk, type DeskNotice } from "./DeskContext";
+import SlipDialog, { type SlipView } from "./SlipDialog";
 import SectionCard from "../SectionCard";
 import MessageBanner from "../MessageBanner";
 import FormField from "../FormField";
@@ -40,6 +41,7 @@ export default function DistributeView() {
   const [directDate, setDirectDate] = useState("");
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [slipView, setSlipView] = useState<SlipView | null>(null);
 
   const pending = distributions.filter(
     (record) => record.status === "prepared",
@@ -82,6 +84,14 @@ export default function DistributeView() {
         text: `Package prepared. Slip: ${String(result.slip)}. A supervisor must approve it.`,
         kind: "success",
       });
+      setSlipView({
+        slip: String(result.slip),
+        cnic: prepareCnic.trim(),
+        date: prepareDate,
+        package: result.package as SlipView["package"],
+        status: "prepared",
+        preparedBy: user.name,
+      });
       setPrepareCnic("");
       setPrepareDate("");
     })();
@@ -116,6 +126,14 @@ export default function DistributeView() {
         text: `Distribution successful. Slip: ${String(result.slip)}. CNIC: ${maskCnic(directCnic.trim())}.`,
         kind: "success",
       });
+      setSlipView({
+        slip: String(result.slip),
+        cnic: directCnic.trim(),
+        date: directDate,
+        package: result.package as SlipView["package"],
+        status: "approved",
+        reviewedBy: user.name,
+      });
       setDirectCnic("");
       setDirectDate("");
     })();
@@ -139,6 +157,15 @@ export default function DistributeView() {
       setNotice({
         text: `Approved. Slip ${String(result.slip)} is now issued.`,
         kind: "success",
+      });
+      setSlipView({
+        slip: String(result.slip),
+        cnic: record.cnic,
+        date: record.date,
+        package: result.package as SlipView["package"],
+        status: "approved",
+        preparedBy: record.preparedBy,
+        reviewedBy: user.name,
       });
     })();
   }
@@ -408,6 +435,9 @@ export default function DistributeView() {
                   <th scope="col">Status</th>
                   <th scope="col">Reviewed by</th>
                   <th scope="col">Reason</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Slip</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -421,6 +451,25 @@ export default function DistributeView() {
                     </td>
                     <td>{record.reviewedBy ?? "\u2014"}</td>
                     <td>{record.rejectReason ?? "\u2014"}</td>
+                    <td>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() =>
+                          setSlipView({
+                            slip: record.slip,
+                            cnic: record.cnic,
+                            date: record.date,
+                            package: record.package,
+                            status: record.status,
+                            preparedBy: record.preparedBy,
+                            reviewedBy: record.reviewedBy,
+                          })
+                        }
+                      >
+                        View
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -428,6 +477,12 @@ export default function DistributeView() {
           </div>
         )}
       </SectionCard>
+
+      <SlipDialog
+        slip={slipView}
+        families={families}
+        onClose={() => setSlipView(null)}
+      />
     </main>
   );
 }

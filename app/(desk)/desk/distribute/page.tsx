@@ -1,4 +1,4 @@
-import DistributeView from "../../../components/desk/DistributeView";
+import DistributeView from "../../../../components/desk/DistributeView";
 
 export const dynamic = "force-dynamic";
 

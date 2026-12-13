@@ -11,8 +11,9 @@ export default function SignUpPage() {
     <main>
       <h1>Create your Ration Desk account</h1>
       <p>
-        Everyone signs up with email and password. Supervisor rights come from
-        the supervisor email list, not from this form.
+        Everyone signs up with email and password. Supervisor and
+        administrator rights come from the desk&apos;s email lists, not from
+        this form. <Link href="/">Back to home</Link>
       </p>
 
       <form action={formAction} noValidate>

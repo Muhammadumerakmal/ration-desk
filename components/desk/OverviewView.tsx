@@ -113,7 +113,7 @@ export default function OverviewView() {
                 <span className="badge badge--review">Prepared</span>
                 <span className="queue-item__action">
                   {canReview ? (
-                    <Link href="/distribute">Review</Link>
+                    <Link href="/desk/distribute">Review</Link>
                   ) : (
                     <span className="queue-item__hint">Awaiting supervisor</span>
                   )}
@@ -137,7 +137,7 @@ export default function OverviewView() {
       >
         <StockGrid stock={stock} />
         <p className="card__subtitle">
-          <Link href="/stock">Open the stock screen</Link> to add arriving
+          <Link href="/desk/stock">Open the stock screen</Link> to add arriving
           quantities.
         </p>
         {busy && (

@@ -1,4 +1,4 @@
-import FamiliesView from "../../../components/desk/FamiliesView";
+import FamiliesView from "../../../../components/desk/FamiliesView";
 
 export const dynamic = "force-dynamic";
 

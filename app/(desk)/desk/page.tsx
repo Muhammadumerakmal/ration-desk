@@ -1,4 +1,4 @@
-import OverviewView from "../../components/desk/OverviewView";
+import OverviewView from "../../../components/desk/OverviewView";
 
 export const dynamic = "force-dynamic";
 

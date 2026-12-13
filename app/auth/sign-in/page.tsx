@@ -10,7 +10,10 @@ export default function SignInPage() {
   return (
     <main>
       <h1>Sign in to Ration Desk</h1>
-      <p>Only signed-in volunteers and supervisors can use the desk.</p>
+      <p>
+        Volunteers, supervisors and administrators sign in here.{" "}
+        <Link href="/">Back to home</Link>
+      </p>
 
       <form action={formAction} noValidate>
         <div className="form-grid">

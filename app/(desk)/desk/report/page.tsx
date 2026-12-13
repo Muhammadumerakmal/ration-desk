@@ -1,4 +1,4 @@
-import ReportView from "../../../components/desk/ReportView";
+import ReportView from "../../../../components/desk/ReportView";
 
 export const dynamic = "force-dynamic";
 

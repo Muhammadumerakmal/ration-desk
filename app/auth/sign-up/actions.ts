@@ -23,5 +23,5 @@ export async function signUpWithEmail(
     return { error: error.message || "Failed to create the account." };
   }
 
-  redirect("/");
+  redirect("/desk");
 }

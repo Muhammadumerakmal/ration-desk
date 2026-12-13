@@ -1,4 +1,4 @@
-import StockView from "../../../components/desk/StockView";
+import StockView from "../../../../components/desk/StockView";
 
 export const dynamic = "force-dynamic";
 
