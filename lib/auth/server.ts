@@ -104,7 +104,22 @@ export async function getSessionUser(): Promise<SessionOutcome> {
 export async function requirePermission(permission: Permission): Promise<
   { ok: true; user: SessionUser } | { ok: false; response: Response }
 > {
-  const outcome = await getSessionUser();
+  let outcome: SessionOutcome;
+  try {
+    outcome = await getSessionUser();
+  } catch {
+    return {
+      ok: false,
+      response: Response.json(
+        {
+          ok: false,
+          error:
+            "The desk data service is unreachable right now. Try again shortly.",
+        },
+        { status: 503 },
+      ),
+    };
+  }
   if (!outcome.ok) {
     return {
       ok: false,

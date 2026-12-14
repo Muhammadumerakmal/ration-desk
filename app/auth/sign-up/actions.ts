@@ -18,9 +18,16 @@ export async function signUpWithEmail(
     return { error: "Email and password are required." };
   }
 
-  const { error } = await getAuth().signUp.email({ email, name, password });
-  if (error) {
-    return { error: error.message || "Failed to create the account." };
+  try {
+    const { error } = await getAuth().signUp.email({ email, name, password });
+    if (error) {
+      return { error: error.message || "Failed to create the account." };
+    }
+  } catch {
+    return {
+      error:
+        "Could not reach the sign-up service. Check your connection and try again.",
+    };
   }
 
   redirect("/desk");
