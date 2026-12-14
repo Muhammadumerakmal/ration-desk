@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
-import { getSessionUser } from "../../lib/auth/server";
+import { loadSessionUser } from "../../lib/auth/server";
 import DeskShell from "../../components/desk/DeskShell";
+import DeskUnavailable from "../../components/desk/DeskUnavailable";
 
 export const dynamic = "force-dynamic";
 
@@ -9,34 +10,21 @@ export default async function DeskLayout({
 }: {
   children: React.ReactNode;
 }) {
-  let outcome: Awaited<ReturnType<typeof getSessionUser>>;
-  try {
-    outcome = await getSessionUser();
-  } catch {
-    return (
-      <main id="main">
-        <h1>Desk data is unreachable</h1>
-        <p className="message message--error" role="alert">
-          The desk could not reach its data service. This is usually
-          temporary — try again in a moment.
-        </p>
-        <p>
-          <a href="/desk">Try again</a>
-          {" · "}
-          <a href="/auth/sign-in">Back to sign in</a>
-        </p>
-      </main>
-    );
+  const session = await loadSessionUser();
+
+  if (session.kind === "unavailable") {
+    return <DeskUnavailable />;
   }
 
-  if (!outcome.ok) {
-    if (outcome.status === 401) {
-      redirect("/auth/sign-in");
-    }
+  if (session.kind === "signed-out") {
+    redirect("/auth/sign-in");
+  }
+
+  if (session.kind === "deactivated") {
     return (
       <main id="main">
         <h1>Account deactivated</h1>
-        <p>{outcome.error}</p>
+        <p>{session.error}</p>
         <p>
           <a href="/auth/sign-in">Back to sign in</a>
         </p>
@@ -44,7 +32,7 @@ export default async function DeskLayout({
     );
   }
 
-  const { user } = outcome;
+  const { user } = session;
   return (
     <DeskShell user={{ name: user.name, email: user.email, role: user.role }}>
       {children}

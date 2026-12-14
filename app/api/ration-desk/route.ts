@@ -17,6 +17,7 @@ import {
   type SessionUser,
 } from "../../../lib/auth/server";
 import type { Permission } from "../../../lib/auth/roles";
+import { serviceUnavailable } from "../../../lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -65,10 +66,7 @@ export async function GET() {
       name: outcome.user.name,
     });
   } catch (error) {
-    const message = error instanceof Error
-      ? error.message
-      : "Database is unavailable.";
-    return Response.json({ ok: false, error: message }, { status: 500 });
+    return serviceUnavailable(error);
   }
 }
 
@@ -199,9 +197,6 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   } catch (error) {
-    const message = error instanceof Error
-      ? error.message
-      : "Database operation failed.";
-    return Response.json({ ok: false, error: message }, { status: 500 });
+    return serviceUnavailable(error);
   }
 }

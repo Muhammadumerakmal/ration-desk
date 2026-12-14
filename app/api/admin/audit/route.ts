@@ -1,5 +1,6 @@
 import { requirePermission } from "../../../../lib/auth/server";
 import { listAuditDatabase } from "../../../../lib/database";
+import { serviceUnavailable } from "../../../../lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,10 @@ export async function GET() {
   if (!gate.ok) {
     return gate.response;
   }
-  const entries = await listAuditDatabase();
-  return Response.json({ ok: true, entries });
+  try {
+    const entries = await listAuditDatabase();
+    return Response.json({ ok: true, entries });
+  } catch (error) {
+    return serviceUnavailable(error);
+  }
 }

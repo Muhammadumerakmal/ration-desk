@@ -8,6 +8,7 @@ import {
   setAppUserStatusDatabase,
   writeAuditDatabase,
 } from "../../../../lib/database";
+import { serviceUnavailable } from "../../../../lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +35,12 @@ export async function GET() {
   if (!gate.ok) {
     return gate.response;
   }
-  const users = await listUsersDatabase();
-  return Response.json({ ok: true, users });
+  try {
+    const users = await listUsersDatabase();
+    return Response.json({ ok: true, users });
+  } catch (error) {
+    return serviceUnavailable(error);
+  }
 }
 
 /**

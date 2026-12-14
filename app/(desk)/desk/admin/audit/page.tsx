@@ -1,16 +1,21 @@
 import { redirect } from "next/navigation";
-import { getSessionUser } from "../../../../../lib/auth/server";
+import { loadSessionUser } from "../../../../../lib/auth/server";
 import { can } from "../../../../../lib/auth/roles";
 import AuditView from "../../../../../components/desk/AuditView";
+import DeskUnavailable from "../../../../../components/desk/DeskUnavailable";
 
 export const dynamic = "force-dynamic";
 
 export default async function AuditPage() {
-  const outcome = await getSessionUser();
-  if (!outcome.ok) {
-    redirect(outcome.status === 401 ? "/auth/sign-in" : "/desk");
+  const session = await loadSessionUser();
+
+  if (session.kind === "unavailable") {
+    return <DeskUnavailable />;
   }
-  if (!can(outcome.user.role, "audit.view")) {
+  if (session.kind !== "ok") {
+    redirect(session.kind === "signed-out" ? "/auth/sign-in" : "/desk");
+  }
+  if (!can(session.user.role, "audit.view")) {
     redirect("/desk");
   }
   return <AuditView />;

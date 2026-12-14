@@ -5,13 +5,20 @@ import {
   parseSupervisorEmails,
   resolveRole,
   type Permission,
-  type Role,
 } from "./roles";
 import {
   ensureAppUserDatabase,
   getAppUserDatabase,
   type AppUser,
 } from "../database";
+import {
+  toDeskSession,
+  type DeskSession,
+  type SessionOutcome,
+  type SessionUser,
+} from "./session";
+
+export type { DeskSession, SessionOutcome, SessionUser };
 
 let instance: NeonAuth | undefined;
 
@@ -37,18 +44,6 @@ export function getAuth(): NeonAuth {
   }
   return instance;
 }
-
-/** The signed-in person with their saved app role. */
-export type SessionUser = {
-  email: string;
-  name: string;
-  role: Role;
-  status: "active" | "deactivated";
-};
-
-export type SessionOutcome =
-  | { ok: true; user: SessionUser }
-  | { ok: false; status: 401 | 403; error: string };
 
 /**
  * Reads the session, then the saved user row. The first sight of an email
@@ -139,4 +134,19 @@ export async function requirePermission(permission: Permission): Promise<
     };
   }
   return { ok: true, user: outcome.user };
+}
+
+/**
+ * The session a server page should render, never throwing. A Neon outage
+ * (auth or data service unreachable) becomes `{ kind: "unavailable" }`, so a
+ * page can show a clear message instead of crashing with an unhandled error.
+ */
+export async function loadSessionUser(): Promise<DeskSession> {
+  let outcome: SessionOutcome | null = null;
+  try {
+    outcome = await getSessionUser();
+  } catch {
+    outcome = null;
+  }
+  return toDeskSession(outcome);
 }
